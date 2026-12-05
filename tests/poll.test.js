@@ -55,7 +55,8 @@ test("pollForBotReply succeeds on matching reply and reports timedOut when none 
   });
   assert.equal(resOk.ok, true);
   assert.equal(resOk.comment.id, 55);
-  assert.equal(ticks.length, 2);
+  assert.equal(ticks.length, 3);
+  assert.equal(ticks[ticks.length - 1], 100);
 
   const resTimeout = await pollForBotReply({
     fetchComments: async () => [],

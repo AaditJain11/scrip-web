@@ -194,10 +194,14 @@ export async function renderTodayScreen(container, { onUnauthorized, showToast }
       fetchComments: () => api.fetchIssueComments(pick.issueNumber),
       afterIso: posted?.created_at || "",
       afterId: typeof posted?.id === "number" ? posted.id : 0,
-      onTick: (pct) => {
+      onTick: (pct, elapsedMs) => {
         st.pollPct = pct;
+        const secs = Math.round(elapsedMs / 1000);
+        st.pollMsg = `Saving. Scrip is writing your note (${secs}s)...`;
         const fillEl = document.getElementById(`poll-fill-${pick.issueNumber}`);
         if (fillEl) fillEl.style.width = `${pct}%`;
+        const msgEl = document.getElementById(`poll-msg-${pick.issueNumber}`);
+        if (msgEl) msgEl.textContent = st.pollMsg;
       },
     });
 
@@ -422,7 +426,9 @@ export async function renderTodayScreen(container, { onUnauthorized, showToast }
     if (st.busy && st.pollMsg) {
       const pollBox = _el("div", "poll-box");
       pollBox.setAttribute("aria-live", "polite");
-      pollBox.append(_el("p", "mono", st.pollMsg));
+      const pMsg = _el("p", "mono", st.pollMsg);
+      pMsg.id = `poll-msg-${pick.issueNumber}`;
+      pollBox.append(pMsg);
       const track = _el("div", "poll-bar-track");
       const fill = _el("div", "poll-bar-fill");
       fill.id = `poll-fill-${pick.issueNumber}`;

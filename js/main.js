@@ -4,6 +4,8 @@ import { isSignedIn, signOut } from "./auth.js";
 import { formatIstDisplay, toIstDateKey } from "./dates.js";
 import { navigateTo, resolveRoute } from "./router.js";
 import { renderSetupScreen } from "./ui/setup.js";
+import { renderNotesScreen } from "./ui/notes.js";
+import { renderThreadsScreen } from "./ui/threads.js";
 import { renderTodayScreen } from "./ui/today.js";
 
 const appEl = document.getElementById("app");
@@ -112,8 +114,8 @@ function renderCurrentRoute() {
       onSignedIn: () => navigateTo("today"),
       showToast,
     });
-  } else if (route === "today") {
-    renderTodayScreen(appEl, {
+  } else if (route === "today" || route === "notes" || route === "threads") {
+    const callbacks = {
       onUnauthorized: () => {
         signOut();
         showToast("Token rejected or expired. Sign in again.");
@@ -121,7 +123,10 @@ function renderCurrentRoute() {
         renderCurrentRoute();
       },
       showToast,
-    });
+    };
+    if (route === "today") renderTodayScreen(appEl, callbacks);
+    else if (route === "notes") renderNotesScreen(appEl, callbacks);
+    else renderThreadsScreen(appEl, callbacks);
   } else {
     renderPlaceholder(route);
   }

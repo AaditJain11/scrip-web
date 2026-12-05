@@ -1,6 +1,6 @@
-/** Bot confirmation polling after posting a comment (Section 6.2). */
+/** Bot confirmation polling after posting a comment (Section 6.2 & 6.4). */
 
-export const DEFAULT_POLL_INTERVAL_MS = 6000;
+export const DEFAULT_POLL_INTERVAL_MS = 3000;
 export const DEFAULT_POLL_MAX_WAIT_MS = 180000;
 
 /**
@@ -20,7 +20,7 @@ export function isBotComment(comment) {
 }
 
 /**
- * Default matcher for note/skip confirmations from Scrip's on-comment workflow.
+ * Matcher for note/skip confirmations from Scrip's on-comment workflow.
  * @param {string} body
  * @returns {boolean}
  */
@@ -29,6 +29,28 @@ export function isNoteOrSkipConfirmation(body) {
     return false;
   }
   return body.includes("Saved note:") || /^Skipped\s+`/.test(body.trim());
+}
+
+/**
+ * Matcher for thread command confirmations (/boost, /drop, /resolve).
+ * @param {string} body
+ * @returns {boolean}
+ */
+export function isThreadCommandConfirmation(body) {
+  if (typeof body !== "string") {
+    return false;
+  }
+  return /\b(Boosted|Dropped|Resolved)\s+thread\s+t_\d+/i.test(body);
+}
+
+/**
+ * Compute a responsive asymptotic progress percentage (reaches ~75% in 25s, caps at 95%).
+ * @param {number} elapsedMs
+ * @returns {number}
+ */
+export function computeSmoothProgressPct(elapsedMs) {
+  if (elapsedMs <= 0) return 5;
+  return Math.min(95, Math.max(5, Math.round(95 * (1 - Math.exp(-elapsedMs / 22000)))));
 }
 
 /**
@@ -64,16 +86,6 @@ export function findBotReply(
 
 /**
  * Poll GET comments every intervalMs up to maxWaitMs until a matching bot reply arrives.
- * @param {{
- *   fetchComments: () => Promise<Array<Record<string, any>>>,
- *   afterIso?: string,
- *   afterId?: number,
- *   matchBody?: (body: string) => boolean,
- *   intervalMs?: number,
- *   maxWaitMs?: number,
- *   onTick?: (progressPct: number, elapsedMs: number) => void,
- *   sleepFn?: (ms: number) => Promise<void>,
- * }} opts
  */
 export async function pollForBotReply({
   fetchComments,
@@ -90,7 +102,7 @@ export async function pollForBotReply({
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     await sleepFn(intervalMs);
     const elapsedMs = attempt * intervalMs;
-    const pct = Math.min(100, Math.round((elapsedMs / maxWaitMs) * 100));
+    const pct = computeSmoothProgressPct(elapsedMs);
     if (typeof onTick === "function") {
       onTick(pct, elapsedMs);
     }
@@ -98,6 +110,9 @@ export async function pollForBotReply({
       const comments = await fetchComments();
       const hit = findBotReply(comments, { afterIso, afterId, matchBody });
       if (hit) {
+        if (typeof onTick === "function") {
+          onTick(100, elapsedMs);
+        }
         return { ok: true, comment: hit, timedOut: false };
       }
     } catch {

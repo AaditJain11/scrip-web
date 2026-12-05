@@ -293,6 +293,38 @@ export class GitHubApiClient {
     );
     return Array.isArray(res.data) ? res.data : [];
   }
+
+  /**
+   * List files in a repo directory (e.g. "notes" or "runs"); returns [] on 404.
+   * @param {string} dirPath
+   */
+  async fetchDirectory(dirPath) {
+    const clean = dirPath.replace(/^\/+/, "");
+    try {
+      const res = await this.request(`/repos/${this.repo}/contents/${clean}`);
+      return Array.isArray(res.data) ? res.data : [];
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        return [];
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Fetch the newest issue labeled `scrip` (Section 7 & 6.4), or null if none exists.
+   */
+  async fetchNewestScripIssue() {
+    const res = await this.request(
+      `/repos/${this.repo}/issues?labels=scrip&state=all&per_page=10&sort=created&direction=desc`,
+      { useCache: false },
+    );
+    if (!Array.isArray(res.data)) {
+      return null;
+    }
+    const found = res.data.find((item) => item && typeof item === "object" && !("pull_request" in item));
+    return found || null;
+  }
 }
 
 /**
