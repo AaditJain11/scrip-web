@@ -206,6 +206,67 @@ export class GitHubApiClient {
 
     return { status: resp.status, data, fromCache: false };
   }
+
+  /**
+   * Fetch up to 3 pages of issues labeled `pick` (skipping pull requests per Section 7).
+   */
+  async fetchPickIssues() {
+    const all = [];
+    for (let page = 1; page <= 3; page += 1) {
+      const path = `/repos/${this.repo}/issues?labels=pick&state=all&per_page=100&sort=created&direction=desc&page=${page}`;
+      const res = await this.request(path);
+      if (!Array.isArray(res.data)) {
+        break;
+      }
+      for (const item of res.data) {
+        if (item && typeof item === "object" && !("pull_request" in item)) {
+          all.push(item);
+        }
+      }
+      if (res.data.length < 100) {
+        break;
+      }
+    }
+    return all;
+  }
+
+  /**
+   * Fetch raw JSON file from repository contents; returns null on 404.
+   * @param {string} filePath
+   */
+  async fetchRawJson(filePath) {
+    const clean = filePath.replace(/^\/+/, "");
+    try {
+      const res = await this.request(`/repos/${this.repo}/contents/${clean}`, {
+        accept: "application/vnd.github.raw+json",
+      });
+      return JSON.parse(String(res.data || "null"));
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Fetch raw text file from repository contents; returns null on 404.
+   * @param {string} filePath
+   */
+  async fetchRawText(filePath) {
+    const clean = filePath.replace(/^\/+/, "");
+    try {
+      const res = await this.request(`/repos/${this.repo}/contents/${clean}`, {
+        accept: "application/vnd.github.raw+json",
+      });
+      return String(res.data || "");
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        return null;
+      }
+      throw err;
+    }
+  }
 }
 
 /**

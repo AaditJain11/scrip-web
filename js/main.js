@@ -4,6 +4,7 @@ import { isSignedIn, signOut } from "./auth.js";
 import { formatIstDisplay, toIstDateKey } from "./dates.js";
 import { navigateTo, resolveRoute } from "./router.js";
 import { renderSetupScreen } from "./ui/setup.js";
+import { renderTodayScreen } from "./ui/today.js";
 
 const appEl = document.getElementById("app");
 const toastEl = document.getElementById("toast");
@@ -109,6 +110,16 @@ function renderCurrentRoute() {
   if (route === "setup") {
     renderSetupScreen(appEl, {
       onSignedIn: () => navigateTo("today"),
+      showToast,
+    });
+  } else if (route === "today") {
+    renderTodayScreen(appEl, {
+      onUnauthorized: () => {
+        signOut();
+        showToast("Token rejected or expired. Sign in again.");
+        navigateTo("setup");
+        renderCurrentRoute();
+      },
       showToast,
     });
   } else {

@@ -92,3 +92,21 @@ export function formatIstEpochSeconds(epochSeconds) {
   }
   return `${_displayFmt.format(dt)}, ${_timeFmt.format(dt)} IST`;
 }
+
+/**
+ * Return true if the given instant is at or after HH:MM in Asia/Kolkata.
+ * @param {Date} now
+ * @param {number} hour
+ * @param {number} minute
+ * @returns {boolean}
+ */
+export function isAfterIstTime(now, hour, minute) {
+  const parts = {};
+  for (const p of _timeFmt.formatToParts(now)) {
+    if (p.type === "hour" || p.type === "minute") {
+      parts[p.type] = Number(p.value);
+    }
+  }
+  const cur = (parts.hour || 0) * 60 + (parts.minute || 0);
+  return cur >= hour * 60 + minute;
+}
