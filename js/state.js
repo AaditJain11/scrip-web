@@ -4,6 +4,7 @@ import { safeHttpsUrl } from "./config.js";
 import { addDays, TIME_ZONE } from "./dates.js";
 import {
   parsePickMeta,
+  parsePromptBlocks,
   parseReadingTime,
   parseRelatedThreads,
   parseWhyMayInterest,
@@ -90,6 +91,7 @@ export function normalizePickIssue(issue, notedIssueNumbers = new Set()) {
     whyInterest: parseWhyMayInterest(body),
     readingTime: parseReadingTime(body),
     relatedThreads: parseRelatedThreads(body),
+    promptBlocks: parsePromptBlocks(body),
     excerpt: typeof m.excerpt === "string" ? m.excerpt : "",
     status: derivePickStatus(issue, notedIssueNumbers),
   };

@@ -267,6 +267,32 @@ export class GitHubApiClient {
       throw err;
     }
   }
+
+  /**
+   * W4: Post a comment to an issue (the only write operation in Scrip Web).
+   * @param {number} issueNumber
+   * @param {string} body
+   */
+  async postIssueComment(issueNumber, body) {
+    const res = await this.request(`/repos/${this.repo}/issues/${issueNumber}/comments`, {
+      method: "POST",
+      body: { body },
+      useCache: false,
+    });
+    return res.data;
+  }
+
+  /**
+   * Fetch comments on an issue fresh (bypassing ETag cache for polling).
+   * @param {number} issueNumber
+   */
+  async fetchIssueComments(issueNumber) {
+    const res = await this.request(
+      `/repos/${this.repo}/issues/${issueNumber}/comments?per_page=100`,
+      { useCache: false },
+    );
+    return Array.isArray(res.data) ? res.data : [];
+  }
 }
 
 /**

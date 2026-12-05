@@ -1,10 +1,19 @@
-/** TODAY read-only screen (Milestone W1: picks, day strip, status chips, empty state, stat card, ratings). */
+/** TODAY screen (W1 read-only + W2 composer, SKIP, NO GAPS, polling, COPY PROMPT). */
 
 import { GitHubApiClient } from "../api.js";
 import { getRepo, getToken } from "../auth.js";
+import {
+  clearDraft,
+  composeNoGapsComment,
+  composeNoteComment,
+  composeSkipComment,
+  loadDraft,
+  saveDraft,
+} from "../compose.js";
 import { safeHttpsUrl } from "../config.js";
 import { addDays, formatIstDisplay, isAfterIstTime, toIstDateKey } from "../dates.js";
 import { extractSafeHost } from "../parse.js";
+import { pollForBotReply } from "../poll.js";
 import {
   VALID_RATINGS,
   buildDayStrip,
@@ -15,136 +24,23 @@ import {
   saveRating,
 } from "../state.js";
 import { computeTopicSpread30d, computeWeeklyStats } from "../stats.js";
+import { showConfirmDialog } from "./dialog.js";
 
 function _el(tag, className, text) {
   const node = document.createElement(tag);
-  if (className) {
-    node.className = className;
-  }
-  if (text !== undefined) {
-    node.textContent = text;
-  }
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
   return node;
 }
 
 function _safeLink(className, label, rawUrl) {
   const safe = safeHttpsUrl(rawUrl);
-  if (!safe) {
-    return null;
-  }
+  if (!safe) return null;
   const a = _el("a", className, label);
   a.setAttribute("href", safe);
   a.setAttribute("target", "_blank");
   a.setAttribute("rel", "noopener noreferrer");
   return a;
-}
-
-function _renderPickCard(pick, ratings, onRate) {
-  if (!pick.valid) {
-    const bad = _el("article", "card card-pink");
-    bad.append(_el("p", "eyebrow", "COULD NOT READ THIS ITEM"));
-    bad.append(_el("p", "", `Issue #${pick.issueNumber}: ${pick.error}`));
-    const ghLink = _safeLink("btn", "Open on GitHub (github.com)", pick.issueUrl);
-    if (ghLink) {
-      bad.append(ghLink);
-    }
-    return bad;
-  }
-
-  const kindClass = `pick-kind-${pick.kind}`;
-  const card = _el("article", `card pick-card ${kindClass}`);
-  if (pick.role === "deep") {
-    card.id = "today-deep-pick";
-  }
-
-  // Top row: role + expiry + status chip
-  const top = _el("div", "pick-top-row");
-  const leftChips = _el("div", "chip-row");
-  const roleChip = _el(
-    "span",
-    `chip ${pick.role === "deep" ? "chip-role-deep" : ""}`,
-    pick.role.toUpperCase(),
-  );
-  leftChips.append(roleChip);
-  if (pick.expiresOn) {
-    leftChips.append(_el("span", "chip", `expires ${formatIstDisplay(pick.expiresOn).slice(0, 6)}`));
-  }
-
-  const statusChip = _el(
-    "span",
-    `chip chip-status-${pick.status.toLowerCase()}`,
-    pick.status,
-  );
-  top.append(leftChips, statusChip);
-  card.append(top);
-
-  // Title (textContent only — Criterion 8 XSS safe)
-  card.append(_el("h2", "pick-title", pick.title));
-
-  // Meta line: source · region · kind · reading time
-  const metaParts = [pick.sourceName, pick.region, pick.kind];
-  if (pick.readingTime) {
-    metaParts.push(pick.readingTime);
-  }
-  card.append(_el("p", "pick-meta-line", metaParts.join(" · ")));
-
-  // Topic chips
-  if (pick.topics.length > 0) {
-    const tRow = _el("div", "chip-row");
-    for (const topic of pick.topics) {
-      tRow.append(_el("span", "chip", topic));
-    }
-    card.append(tRow);
-  }
-
-  // Excerpt
-  if (pick.excerpt) {
-    card.append(_el("p", "pick-excerpt", pick.excerpt));
-  }
-
-  if (pick.whyPicked) {
-    card.append(_el("p", "pick-why", `Why picked: ${pick.whyPicked}`));
-  }
-  if (pick.whyInterest) {
-    card.append(_el("p", "pick-why", `Why it may interest you: ${pick.whyInterest}`));
-  }
-
-  // Related threads
-  if (pick.relatedThreads.length > 0) {
-    const thWrap = _el("div", "chip-row pick-threads");
-    for (const th of pick.relatedThreads) {
-      thWrap.append(_el("span", "chip", th));
-    }
-    card.append(thWrap);
-  }
-
-  // Read-only actions (W1: READ IT + OPEN ON GITHUB; W2 adds Composer/SKIP/NO GAPS/COPY PROMPT)
-  const actions = _el("div", "btn-row");
-  const host = extractSafeHost(pick.articleUrl);
-  const readLink = _safeLink("btn btn-primary", `Read It (${host})`, pick.articleUrl);
-  if (readLink) {
-    actions.append(readLink);
-  }
-  const ghLink = _safeLink("btn", "Open on GitHub (github.com)", pick.issueUrl);
-  if (ghLink) {
-    actions.append(ghLink);
-  }
-  card.append(actions);
-
-  // Local-only rating row (W6: GLAD, MEH, NOISE)
-  const ratingRow = _el("div", "rating-row");
-  ratingRow.append(_el("span", "rating-label", "Rate this pick:"));
-  const currentRating = ratings[pick.itemId] || "";
-  for (const r of VALID_RATINGS) {
-    const btn = _el("button", `rating-btn ${currentRating === r ? "is-selected" : ""}`, r);
-    btn.type = "button";
-    btn.setAttribute("aria-pressed", currentRating === r ? "true" : "false");
-    btn.addEventListener("click", () => onRate(pick.itemId, r));
-    ratingRow.append(btn);
-  }
-  card.append(ratingRow);
-
-  return card;
 }
 
 function _renderStatCard(statsData, todayKey) {
@@ -169,7 +65,6 @@ function _renderStatCard(statsData, todayKey) {
   }
   card.append(grid);
 
-  // Region mix bar (CSSOM width — zero style="" attribute)
   card.append(
     _el(
       "p",
@@ -192,12 +87,11 @@ function _renderStatCard(statsData, todayKey) {
     }
     card.append(spread);
   }
-
   return card;
 }
 
 /**
- * Render the TODAY read-only screen.
+ * Render the TODAY screen.
  * @param {HTMLElement} container
  * @param {{onUnauthorized: () => void, showToast: (msg: string) => void}} callbacks
  */
@@ -236,7 +130,6 @@ export async function renderTodayScreen(container, { onUnauthorized, showToast }
     return;
   }
 
-  // Derive noted issue numbers from seen.json (status === "read") + stats
   const readItemIds = new Set(
     Object.entries(seenData || {})
       .filter(([, v]) => v && v.status === "read")
@@ -258,21 +151,344 @@ export async function renderTodayScreen(container, { onUnauthorized, showToast }
   let selectedDate = todayKey;
   let ratings = loadRatings();
 
+  // Per-issue transient UI state (open drawer, in-flight status, confirmation lines)
+  const uiState = new Map();
+  function _getUi(issueNum) {
+    if (!uiState.has(issueNum)) {
+      uiState.set(issueNum, {
+        drawer: null, // "prompt" | "composer" | null
+        stanceIdx: 0,
+        busy: false,
+        pollPct: 0,
+        pollMsg: "",
+        confirmation: "",
+        timedOut: false,
+      });
+    }
+    return uiState.get(issueNum);
+  }
+
+  async function _submitCommentAndPoll(pick, body, nextStatus, { clearSavedDraft = false } = {}) {
+    const st = _getUi(pick.issueNumber);
+    if (st.busy || pick.status !== "OPEN") return;
+
+    st.busy = true;
+    st.pollPct = 5;
+    st.pollMsg = "Saving. Scrip is writing your note";
+    st.confirmation = "";
+    st.timedOut = false;
+    _draw();
+
+    let posted;
+    try {
+      posted = await api.postIssueComment(pick.issueNumber, body);
+    } catch (err) {
+      st.busy = false;
+      st.pollMsg = "";
+      showToast(err.message || "Could not post comment.");
+      _draw();
+      return;
+    }
+
+    const result = await pollForBotReply({
+      fetchComments: () => api.fetchIssueComments(pick.issueNumber),
+      afterIso: posted?.created_at || "",
+      afterId: typeof posted?.id === "number" ? posted.id : 0,
+      onTick: (pct) => {
+        st.pollPct = pct;
+        const fillEl = document.getElementById(`poll-fill-${pick.issueNumber}`);
+        if (fillEl) fillEl.style.width = `${pct}%`;
+      },
+    });
+
+    st.busy = false;
+    st.pollMsg = "";
+    if (result.ok) {
+      if (clearSavedDraft) {
+        clearDraft(pick.issueNumber);
+      }
+      st.confirmation = String(result.comment?.body || "Saved.");
+      st.drawer = null;
+      pick.status = nextStatus;
+      showToast(nextStatus === "SKIPPED" ? "Pick marked SKIPPED." : "Note saved by Scrip.");
+    } else {
+      st.timedOut = true;
+      showToast("Scrip has not replied yet. Check the Actions tab.");
+    }
+    _draw();
+  }
+
+  function _renderPickCard(pick) {
+    if (!pick.valid) {
+      const bad = _el("article", "card card-pink");
+      bad.append(_el("p", "eyebrow", "COULD NOT READ THIS ITEM"));
+      bad.append(_el("p", "", `Issue #${pick.issueNumber}: ${pick.error}`));
+      const ghLink = _safeLink("btn", "Open on GitHub (github.com)", pick.issueUrl);
+      if (ghLink) bad.append(ghLink);
+      return bad;
+    }
+
+    const st = _getUi(pick.issueNumber);
+    const isOpen = pick.status === "OPEN";
+    const card = _el("article", `card pick-card pick-kind-${pick.kind}`);
+    if (pick.role === "deep") card.id = "today-deep-pick";
+
+    // Top row
+    const top = _el("div", "pick-top-row");
+    const leftChips = _el("div", "chip-row");
+    leftChips.append(
+      _el("span", `chip ${pick.role === "deep" ? "chip-role-deep" : ""}`, pick.role.toUpperCase()),
+    );
+    if (pick.expiresOn) {
+      leftChips.append(_el("span", "chip", `expires ${formatIstDisplay(pick.expiresOn).slice(0, 6)}`));
+    }
+    top.append(
+      leftChips,
+      _el("span", `chip chip-status-${pick.status.toLowerCase()}`, pick.status),
+    );
+    card.append(top);
+
+    card.append(_el("h2", "pick-title", pick.title));
+
+    const metaParts = [pick.sourceName, pick.region, pick.kind];
+    if (pick.readingTime) metaParts.push(pick.readingTime);
+    card.append(_el("p", "pick-meta-line", metaParts.join(" · ")));
+
+    if (pick.topics.length > 0) {
+      const tRow = _el("div", "chip-row");
+      for (const topic of pick.topics) tRow.append(_el("span", "chip", topic));
+      card.append(tRow);
+    }
+
+    if (pick.excerpt) card.append(_el("p", "pick-excerpt", pick.excerpt));
+    if (pick.whyPicked) card.append(_el("p", "pick-why", `Why picked: ${pick.whyPicked}`));
+    if (pick.whyInterest) card.append(_el("p", "pick-why", `Why it may interest you: ${pick.whyInterest}`));
+
+    if (pick.relatedThreads.length > 0) {
+      const thWrap = _el("div", "chip-row pick-threads");
+      for (const th of pick.relatedThreads) thWrap.append(_el("span", "chip", th));
+      card.append(thWrap);
+    }
+
+    // Action buttons
+    const actions = _el("div", "btn-row");
+    const host = extractSafeHost(pick.articleUrl);
+    const readLink = _safeLink("btn btn-primary", `Read It (${host})`, pick.articleUrl);
+    if (readLink) actions.append(readLink);
+
+    if (pick.promptBlocks && pick.promptBlocks.length >= 3) {
+      const promptBtn = _el("button", "btn", "Copy Prompt");
+      promptBtn.type = "button";
+      promptBtn.disabled = !isOpen || st.busy;
+      promptBtn.addEventListener("click", () => {
+        st.drawer = st.drawer === "prompt" ? null : "prompt";
+        _draw();
+      });
+      actions.append(promptBtn);
+    }
+
+    const writeBtn = _el("button", "btn btn-yellow", "Write Note");
+    writeBtn.type = "button";
+    writeBtn.disabled = !isOpen || st.busy;
+    writeBtn.addEventListener("click", () => {
+      st.drawer = st.drawer === "composer" ? null : "composer";
+      _draw();
+    });
+    actions.append(writeBtn);
+
+    const skipBtn = _el("button", "btn", "Skip");
+    skipBtn.type = "button";
+    skipBtn.disabled = !isOpen || st.busy;
+    skipBtn.addEventListener("click", async () => {
+      const confirmed = await showConfirmDialog({
+        title: "Skip this pick?",
+        message: `This will post "skip" to issue #${pick.issueNumber} and close it.`,
+        confirmLabel: "Post Skip",
+      });
+      if (confirmed) {
+        await _submitCommentAndPoll(pick, composeSkipComment(), "SKIPPED");
+      }
+    });
+    actions.append(skipBtn);
+
+    const noGapsBtn = _el("button", "btn", "No Gaps");
+    noGapsBtn.type = "button";
+    noGapsBtn.disabled = !isOpen || st.busy;
+    noGapsBtn.addEventListener("click", async () => {
+      const confirmed = await showConfirmDialog({
+        title: "Mark read with no gaps?",
+        message: `This will post "no gaps" to issue #${pick.issueNumber} and save a quick note.`,
+        confirmLabel: "Post No Gaps",
+      });
+      if (confirmed) {
+        await _submitCommentAndPoll(pick, composeNoGapsComment(), "NOTED");
+      }
+    });
+    actions.append(noGapsBtn);
+
+    const ghLink = _safeLink("btn", "Open on GitHub (github.com)", pick.issueUrl);
+    if (ghLink) actions.append(ghLink);
+    card.append(actions);
+
+    // COPY PROMPT drawer
+    if (st.drawer === "prompt" && pick.promptBlocks) {
+      const drawer = _el("div", "drawer");
+      const tabs = _el("div", "tab-row");
+      pick.promptBlocks.forEach((blk, idx) => {
+        const tabBtn = _el(
+          "button",
+          `btn ${st.stanceIdx === idx ? "btn-primary" : ""}`,
+          blk.label,
+        );
+        tabBtn.type = "button";
+        tabBtn.addEventListener("click", () => {
+          st.stanceIdx = idx;
+          _draw();
+        });
+        tabs.append(tabBtn);
+      });
+      const activeBlock = pick.promptBlocks[st.stanceIdx] || pick.promptBlocks[0];
+      const pre = _el("pre", "prompt-pre", activeBlock.text);
+      const copyBtn = _el("button", "btn btn-yellow", "Copy to Clipboard");
+      copyBtn.type = "button";
+      copyBtn.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(activeBlock.text);
+          showToast(`Copied "${activeBlock.label}" prompt.`);
+        } catch {
+          showToast("Clipboard blocked by browser. Select and copy the text above.");
+        }
+      });
+      drawer.append(tabs, pre, copyBtn);
+      card.append(drawer);
+    }
+
+    // Inline note composer drawer
+    if (st.drawer === "composer" && isOpen) {
+      const drawer = _el("div", "drawer");
+      const draft = loadDraft(pick.issueNumber);
+
+      const uField = _el("div", "field");
+      const uLabel = _el("label", "field-label", "Understood");
+      const uId = `understood-${pick.issueNumber}`;
+      uLabel.setAttribute("for", uId);
+      const uArea = _el("textarea", "textarea");
+      uArea.id = uId;
+      uArea.value = draft.understood;
+      uArea.placeholder = "What clicked? Explain the mechanism in your own words...";
+      uField.append(uLabel, uArea);
+
+      const gField = _el("div", "field");
+      const gLabel = _el(
+        "label",
+        "field-label",
+        'Gaps (one per line; also "I want to know more about...")',
+      );
+      const gId = `gaps-${pick.issueNumber}`;
+      gLabel.setAttribute("for", gId);
+      const gArea = _el("textarea", "textarea");
+      gArea.id = gId;
+      gArea.value = draft.gaps;
+      gArea.placeholder = "- Optional open questions or concepts to revisit";
+      gField.append(gLabel, gArea);
+
+      const submitBtn = _el("button", "btn btn-primary", "Submit Note");
+      submitBtn.type = "button";
+      submitBtn.disabled = st.busy || !uArea.value.trim();
+
+      const onInput = () => {
+        saveDraft(pick.issueNumber, { understood: uArea.value, gaps: gArea.value });
+        submitBtn.disabled = st.busy || !uArea.value.trim();
+      };
+      uArea.addEventListener("input", onInput);
+      gArea.addEventListener("input", onInput);
+
+      submitBtn.addEventListener("click", async () => {
+        let body;
+        try {
+          body = composeNoteComment({ understood: uArea.value, gaps: gArea.value });
+        } catch (err) {
+          showToast(err.message);
+          return;
+        }
+        await _submitCommentAndPoll(pick, body, "NOTED", { clearSavedDraft: true });
+      });
+
+      drawer.append(uField, gField, submitBtn);
+      card.append(drawer);
+    }
+
+    // Polling progress bar
+    if (st.busy && st.pollMsg) {
+      const pollBox = _el("div", "poll-box");
+      pollBox.setAttribute("aria-live", "polite");
+      pollBox.append(_el("p", "mono", st.pollMsg));
+      const track = _el("div", "poll-bar-track");
+      const fill = _el("div", "poll-bar-fill");
+      fill.id = `poll-fill-${pick.issueNumber}`;
+      fill.style.width = `${st.pollPct}%`;
+      track.append(fill);
+      pollBox.append(track);
+      card.append(pollBox);
+    }
+
+    // Bot confirmation lines
+    if (st.confirmation) {
+      const cBox = _el("div", "confirm-box");
+      cBox.setAttribute("aria-live", "polite");
+      cBox.append(_el("p", "eyebrow", "SCRIP CONFIRMED"));
+      cBox.append(_el("pre", "confirm-pre", st.confirmation));
+      card.append(cBox);
+    }
+
+    // Timeout notice (keeps draft)
+    if (st.timedOut) {
+      const tBox = _el("div", "poll-box");
+      tBox.append(_el("p", "", "Scrip has not replied yet. Check the Actions tab."));
+      const actLink = _safeLink(
+        "btn",
+        "Check Actions (github.com)",
+        `https://github.com/${repo}/actions/workflows/on-comment.yml`,
+      );
+      if (actLink) tBox.append(actLink);
+      card.append(tBox);
+    }
+
+    // Local-only rating row (W6)
+    const ratingRow = _el("div", "rating-row");
+    ratingRow.append(_el("span", "rating-label", "Rate this pick:"));
+    const currentRating = ratings[pick.itemId] || "";
+    for (const r of VALID_RATINGS) {
+      const btn = _el("button", `rating-btn ${currentRating === r ? "is-selected" : ""}`, r);
+      btn.type = "button";
+      btn.setAttribute("aria-pressed", currentRating === r ? "true" : "false");
+      btn.addEventListener("click", () => {
+        ratings = saveRating(pick.itemId, r);
+        showToast(`Saved rating: ${ratings[pick.itemId] || "cleared"}.`);
+        _draw();
+      });
+      ratingRow.append(btn);
+    }
+    card.append(ratingRow);
+
+    return card;
+  }
+
   function _draw() {
     container.replaceChildren();
     const dayPicks = picksByDate.get(selectedDate) || [];
     const openCount = dayPicks.filter((p) => p.status === "OPEN").length;
 
-    // 1. Header
     const head = _el("div", "today-header");
     head.append(_el("p", "eyebrow", "WORTH A READ?"));
-    head.append(_el("h1", "page-title", selectedDate === todayKey ? "Today" : formatIstDisplay(selectedDate)));
+    head.append(
+      _el("h1", "page-title", selectedDate === todayKey ? "Today" : formatIstDisplay(selectedDate)),
+    );
     head.append(
       _el("p", "today-subtitle", `${formatIstDisplay(selectedDate)} · ${openCount} picks open`),
     );
     container.append(head);
 
-    // 2. Day strip
     const stripWrap = _el("div", "day-strip-wrap");
     const prevBtn = _el("button", "day-arrow", "←");
     prevBtn.type = "button";
@@ -302,12 +518,8 @@ export async function renderTodayScreen(container, { onUnauthorized, showToast }
       btn.append(_el("span", "day-tile-weekday", tile.weekday));
       btn.append(_el("span", "day-tile-num", String(tile.dayNum)));
       const marks = _el("span", "day-tile-marks");
-      if (tile.hasPicks) {
-        marks.append(_el("span", "day-dot"));
-      }
-      if (tile.hasNote) {
-        marks.append(_el("span", "", "✓"));
-      }
+      if (tile.hasPicks) marks.append(_el("span", "day-dot"));
+      if (tile.hasNote) marks.append(_el("span", "", "✓"));
       btn.append(marks);
       btn.addEventListener("click", () => {
         selectedDate = tile.dateKey;
@@ -315,11 +527,9 @@ export async function renderTodayScreen(container, { onUnauthorized, showToast }
       });
       strip.append(btn);
     }
-
     stripWrap.append(prevBtn, strip, nextBtn);
     container.append(stripWrap);
 
-    // 3. Blue banner (shown only if last note is >= 2 days old)
     const gapDays = daysSinceLastNote(todayKey, statsDays);
     if (gapDays !== null && gapDays >= 2) {
       const banner = _el("section", "card card-blue reminder-banner");
@@ -336,10 +546,11 @@ export async function renderTodayScreen(container, { onUnauthorized, showToast }
       container.append(banner);
     }
 
-    // 4 & 5. Pick cards OR empty state
     if (dayPicks.length === 0) {
       const empty = _el("section", "card card-teal");
-      empty.append(_el("p", "eyebrow", selectedDate === todayKey ? "TODAY" : formatIstDisplay(selectedDate)));
+      empty.append(
+        _el("p", "eyebrow", selectedDate === todayKey ? "TODAY" : formatIstDisplay(selectedDate)),
+      );
       empty.append(_el("h2", "card-hero-title", "NO PICKS"));
       empty.append(_el("p", "", "No picks on this day."));
       if (selectedDate === todayKey && isAfterIstTime(now, 9, 30)) {
@@ -351,17 +562,10 @@ export async function renderTodayScreen(container, { onUnauthorized, showToast }
       container.append(empty);
     } else {
       for (const pick of dayPicks) {
-        container.append(
-          _renderPickCard(pick, ratings, (itemId, r) => {
-            ratings = saveRating(itemId, r);
-            showToast(`Saved rating: ${ratings[itemId] || "cleared"}.`);
-            _draw();
-          }),
-        );
+        container.append(_renderPickCard(pick));
       }
     }
 
-    // 6. Yellow stat card ("THIS WEEK")
     container.append(_renderStatCard(statsData, todayKey));
   }
 
