@@ -408,3 +408,38 @@
   margin-top: var(--space-5);
   margin-bottom: var(--space-3);
 }
+
+/* W4: Sources health table, Week Report panel, and 375px overflow guards */
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.health-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.health-table th,
+.health-table td {
+  text-align: left;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: var(--border-ink);
+  vertical-align: top;
+}
+
+.health-table th {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  background-color: var(--color-bg);
+}
+
+.health-table tr.row-fail td {
+  background-color: var(--color-kind-news);
+}
+
+.report-panel {
+  margin-top: var(--space-4);
+}

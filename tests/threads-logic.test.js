@@ -21,6 +21,8 @@ test("composeThreadCommand formats exact slash commands and validates thread ids
   assert.equal(composeThreadCommand("resolve", "t_12"), "/resolve t_12");
   assert.throws(() => composeThreadCommand("boost", "bad_id"));
   assert.throws(() => composeThreadCommand("unknown", "t_1"));
-  assert.equal(isThreadCommandConfirmation("Boosted thread t_1 (QT) — prioritized."), true);
+  assert.equal(isThreadCommandConfirmation("Boosted thread `t_1` (`QT`) — prioritized."), true);
+  assert.equal(isThreadCommandConfirmation("Dropped thread `t_2` (`duration`)."), true);
+  assert.equal(isThreadCommandConfirmation("Marked thread `t_1` (`QT`) as **addressed**."), true);
   assert.equal(isThreadCommandConfirmation("Random bot note"), false);
 });

@@ -40,7 +40,7 @@ export function isThreadCommandConfirmation(body) {
   if (typeof body !== "string") {
     return false;
   }
-  return /\b(Boosted|Dropped|Resolved)\s+thread\s+t_\d+/i.test(body);
+  return /\b(Boosted|Dropped|Resolved|Marked)\s+thread\s+`?t_\d+`?|\b(Thread|Unknown\s+thread)/i.test(body);
 }
 
 /**

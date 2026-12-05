@@ -173,3 +173,18 @@ test("testConnection passes for good owner token and fails cleanly for wrong own
   assert.equal(noIssues.ok, false);
   assert.equal(noIssues.checks[3].ok, false);
 });
+
+test("GitHubApiClient sets cache: no-store when useCache is false (polling freshness)", async () => {
+  const seen = [];
+  const client = new GitHubApiClient({
+    token: "pat_ok",
+    repo: "AaditJain11/Scrip",
+    cacheStorage: null,
+    fetchFn: async (url, init) => {
+      seen.push(init.cache);
+      return makeResponse({ status: 200, jsonData: [] });
+    },
+  });
+  await client.fetchIssueComments(9);
+  assert.equal(seen[0], "no-store");
+});

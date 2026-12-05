@@ -23,6 +23,8 @@ import {
   normalizePickIssue,
   saveRating,
 } from "../state.js";
+import { buildWeekReport } from "../report.js";
+import { listRunLogEntriesNewestFirst, selectLast7DayRunLogs } from "../sources-logic.js";
 import { computeTopicSpread30d, computeWeeklyStats } from "../stats.js";
 import { showConfirmDialog } from "./dialog.js";
 
@@ -480,6 +482,45 @@ export async function renderTodayScreen(container, { onUnauthorized, showToast }
     return card;
   }
 
+  let reportOpen = false;
+  let reportLoading = false;
+  let reportText = "";
+
+  async function _openWeekReport() {
+    reportOpen = true;
+    reportLoading = true;
+    reportText = "";
+    _draw();
+
+    try {
+      const [runEntries, threads] = await Promise.all([
+        api.fetchDirectory("runs"),
+        api.fetchRawJson("threads.json"),
+      ]);
+      const recent = selectLast7DayRunLogs(listRunLogEntriesNewestFirst(runEntries), todayKey);
+      const runLogsByDate = {};
+      await Promise.all(
+        recent.map(async (entry) => {
+          const data = await api.fetchRawJson(entry.path);
+          if (data) runLogsByDate[entry.date] = data;
+        }),
+      );
+      reportText = buildWeekReport({
+        todayKey,
+        statsData,
+        picks,
+        ratings,
+        threads: Array.isArray(threads) ? threads : [],
+        runLogsByDate,
+      });
+    } catch (err) {
+      reportText = `Could not generate week report: ${err.message || "unknown error"}`;
+    } finally {
+      reportLoading = false;
+      _draw();
+    }
+  }
+
   function _draw() {
     container.replaceChildren();
     const dayPicks = picksByDate.get(selectedDate) || [];
@@ -573,6 +614,58 @@ export async function renderTodayScreen(container, { onUnauthorized, showToast }
     }
 
     container.append(_renderStatCard(statsData, todayKey));
+
+    // Section 6.6: WEEK REPORT button & copyable panel
+    const repActions = _el("div", "btn-row");
+    const repBtn = _el("button", "btn btn-primary", reportOpen ? "Refresh Week Report" : "Week Report");
+    repBtn.type = "button";
+    repBtn.disabled = reportLoading;
+    repBtn.addEventListener("click", _openWeekReport);
+    repActions.append(repBtn);
+
+    const copyRatingsBtn = _el("button", "btn", "Copy Ratings JSON");
+    copyRatingsBtn.type = "button";
+    copyRatingsBtn.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(JSON.stringify(ratings, null, 2));
+        showToast("Copied ratings JSON.");
+      } catch {
+        showToast("Clipboard blocked by browser.");
+      }
+    });
+    repActions.append(copyRatingsBtn);
+    container.append(repActions);
+
+    if (reportOpen) {
+      const panel = _el("section", "card report-panel");
+      panel.setAttribute("aria-label", "Week report");
+      panel.append(_el("p", "eyebrow", "WEEK REPORT (COPY & PASTE)"));
+      if (reportLoading) {
+        panel.append(_el("p", "mono", "Loading last 7 days of run logs and threads..."));
+      } else {
+        panel.append(_el("pre", "note-pre", reportText));
+        const pBtns = _el("div", "btn-row");
+        const copyRepBtn = _el("button", "btn btn-yellow", "Copy Week Report");
+        copyRepBtn.type = "button";
+        copyRepBtn.addEventListener("click", async () => {
+          try {
+            await navigator.clipboard.writeText(reportText);
+            showToast("Copied Week Report to clipboard.");
+          } catch {
+            showToast("Clipboard blocked by browser. Select and copy above.");
+          }
+        });
+        const closeBtn = _el("button", "btn", "Close");
+        closeBtn.type = "button";
+        closeBtn.addEventListener("click", () => {
+          reportOpen = false;
+          _draw();
+        });
+        pBtns.append(copyRepBtn, closeBtn);
+        panel.append(pBtns);
+      }
+      container.append(panel);
+    }
   }
 
   _draw();

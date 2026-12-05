@@ -132,6 +132,9 @@ export class GitHubApiClient {
     }
 
     const init = { method: method.toUpperCase(), headers };
+    if (!useCache) {
+      init.cache = "no-store";
+    }
     if (body !== undefined) {
       headers["Content-Type"] = "application/json";
       init.body = JSON.stringify(body);
