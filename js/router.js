@@ -1,16 +1,20 @@
-/** Hash router for #setup, #today, #notes, #threads, #sources. */
+/** Hash router for #start, #setup, #expired, #today, #notes, #threads, #sources. */
 
 export const VALID_ROUTES = Object.freeze([
+  "start",
   "setup",
+  "expired",
   "today",
   "notes",
   "threads",
   "sources",
 ]);
 
+const UNSIGNED_ALLOWED = Object.freeze(["start", "setup", "expired"]);
+
 /**
  * Parse a location hash and enforce sign-in gate.
- * Before sign-in, every route except "setup" redirects to "setup".
+ * Before sign-in, allows #start (default), #setup, and #expired.
  * @param {string} hash
  * @param {boolean} signedIn
  * @returns {string}
@@ -18,7 +22,10 @@ export const VALID_ROUTES = Object.freeze([
 export function resolveRoute(hash, signedIn) {
   const cleaned = String(hash || "").replace(/^#/, "").trim().toLowerCase();
   if (!signedIn) {
-    return "setup";
+    if (UNSIGNED_ALLOWED.includes(cleaned)) {
+      return cleaned;
+    }
+    return "start";
   }
   if (VALID_ROUTES.includes(cleaned)) {
     return cleaned;

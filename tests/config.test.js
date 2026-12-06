@@ -1,15 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { isValidRepoName, safeHttpsUrl } from "../js/config.js";
+import { isValidRepoForUser, isValidRepoName, safeHttpsUrl } from "../js/config.js";
 
-test("isValidRepoName enforces W12 owner lock regex", () => {
+test("isValidRepoName and isValidRepoForUser enforce S14 dynamic personal owner rules", () => {
+  assert.equal(isValidRepoName("example-user/scrip"), true);
   assert.equal(isValidRepoName("AaditJain11/Scrip"), true);
-  assert.equal(isValidRepoName("AaditJain11/scrip-test_1.0"), true);
-  assert.equal(isValidRepoName("OtherUser/Scrip"), false);
-  assert.equal(isValidRepoName("AaditJain11/"), false);
-  assert.equal(isValidRepoName("AaditJain11/Scrip/extra"), false);
-  assert.equal(isValidRepoName("AaditJain11/Scrip?x=1"), false);
+  assert.equal(isValidRepoName("OtherUser/scrip-test_1.0"), true);
+  assert.equal(isValidRepoName("example-user/"), false);
+  assert.equal(isValidRepoName("example-user/scrip/extra"), false);
+  assert.equal(isValidRepoName("example-user/scrip?x=1"), false);
   assert.equal(isValidRepoName(""), false);
+
+  assert.equal(isValidRepoForUser("example-user/scrip", "example-user"), true);
+  assert.equal(isValidRepoForUser("Example-User/scrip", "example-user"), true);
+  assert.equal(isValidRepoForUser("other-user/scrip", "example-user"), false);
 });
 
 test("safeHttpsUrl allows https only and rejects http, javascript, data, and invalid URLs", () => {

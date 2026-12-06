@@ -3,9 +3,10 @@
 import {
   API_BASE,
   GITHUB_API_VERSION,
-  OWNER_LOGIN,
+  isValidRepoForUser,
   isValidRepoName,
 } from "./config.js";
+import { COPY } from "./copy.js";
 import { formatIstEpochSeconds } from "./dates.js";
 
 const ETAG_PREFIX = "scrip.etag.";
@@ -317,6 +318,46 @@ export class GitHubApiClient {
   /**
    * Fetch the newest issue labeled `scrip` (Section 7 & 6.4), or null if none exists.
    */
+  /**
+   * Create a GitHub issue (used by wizard Step 4 [scrip-check] and Step 5 [scrip-setup]).
+   * @param {{title: string, body: string, labels?: string[]}} params
+   */
+  async createIssue({ title, body, labels = [] }) {
+    const res = await this.request(`/repos/${this.repo}/issues`, {
+      method: "POST",
+      body: { title, body, labels },
+      useCache: false,
+    });
+    return res.data;
+  }
+
+  /**
+   * Fetch a single issue fresh (bypassing ETag cache for polling).
+   * @param {number} issueNumber
+   */
+  async fetchIssue(issueNumber) {
+    const res = await this.request(`/repos/${this.repo}/issues/${issueNumber}`, {
+      useCache: false,
+    });
+    return res.data;
+  }
+
+  /**
+   * Fetch open issues with a specific label (e.g. "scrip-error", "scrip-update").
+   * @param {string} label
+   */
+  async fetchOpenIssuesByLabel(label) {
+    const encoded = encodeURIComponent(label);
+    const res = await this.request(
+      `/repos/${this.repo}/issues?labels=${encoded}&state=open&per_page=10&sort=created&direction=desc`,
+      { useCache: false },
+    );
+    if (!Array.isArray(res.data)) {
+      return [];
+    }
+    return res.data.filter((item) => item && typeof item === "object" && !("pull_request" in item));
+  }
+
   async fetchNewestScripIssue() {
     const res = await this.request(
       `/repos/${this.repo}/issues?labels=scrip&state=all&per_page=10&sort=created&direction=desc`,
@@ -343,19 +384,22 @@ export async function testConnection({ repo, token, fetchFn }) {
   const cleanRepo = String(repo || "").trim();
   const cleanToken = String(token || "").trim();
   const checks = [
-    { id: "user", label: "Account check (GET /user)", ok: false, detail: "" },
-    { id: "repo", label: `Repository reachable (${cleanRepo})`, ok: false, detail: "" },
-    { id: "contents", label: "Contents read (profile.yaml)", ok: false, detail: "" },
-    { id: "issues", label: "Issues read (issues?per_page=1)", ok: false, detail: "" },
+    { id: "user", label: "Key belongs to repo owner", ok: false, detail: "", code: null },
+    { id: "repo", label: "Repo exists and key can reach it", ok: false, detail: "", code: null },
+    { id: "private", label: "Repo is private", ok: false, detail: "", code: null },
+    { id: "contents", label: "Key can read repo files", ok: false, detail: "", code: null },
+    { id: "issues", label: "Key can read issues", ok: false, detail: "", code: null },
   ];
 
   if (!isValidRepoName(cleanRepo)) {
-    checks[1].detail = `Repo must match ${OWNER_LOGIN}/<name>.`;
-    return { ok: false, checks };
+    checks[1].detail = COPY.errors.repoNotFound.message;
+    checks[1].code = "repo_not_found";
+    return { ok: false, checks, login: null, repoInfo: null };
   }
   if (!cleanToken) {
-    checks[0].detail = "Enter a fine-grained token first.";
-    return { ok: false, checks };
+    checks[0].detail = "Enter a fine-grained access key first.";
+    checks[0].code = "token_rejected";
+    return { ok: false, checks, login: null, repoInfo: null };
   }
 
   const client = new GitHubApiClient({
@@ -365,62 +409,106 @@ export async function testConnection({ repo, token, fetchFn }) {
     cacheStorage: null,
   });
 
-  // Check 1: GET /user (must match OWNER_LOGIN)
+  // 1. GET /user (S14: repo must start with <login>/)
+  let login = null;
   try {
     const res = await client.request("/user", { useCache: false });
-    const login = res.data?.login;
-    if (login === OWNER_LOGIN) {
+    login = res.data?.login || null;
+    if (login && isValidRepoForUser(cleanRepo, login)) {
       checks[0].ok = true;
-      checks[0].detail = `Signed in as ${OWNER_LOGIN}.`;
+      checks[0].detail = `Signed in as ${login}.`;
     } else {
-      checks[0].detail = `Token belongs to "${login || "unknown"}", expected ${OWNER_LOGIN}.`;
+      checks[0].detail = COPY.errors.wrongUser.message;
+      checks[0].code = "wrong_user";
     }
   } catch (err) {
-    checks[0].detail = redactToken(err.message, cleanToken);
+    if (err instanceof ApiError && err.status === 401) {
+      checks[0].detail = COPY.errors.tokenRejected.message;
+      checks[0].code = "token_rejected";
+    } else if (err instanceof ApiError && err.code === "network_error") {
+      checks[0].detail = COPY.errors.offline.message;
+      checks[0].code = "offline";
+    } else {
+      checks[0].detail = redactToken(err.message, cleanToken);
+      checks[0].code = "token_rejected";
+    }
   }
 
-  // Check 2: GET /repos/{repo}
+  // 2 & 3. GET /repos/{repo} (exists, personal user account, and private — S4, S5)
+  let repoInfo = null;
   try {
     const res = await client.request(`/repos/${cleanRepo}`, { useCache: false });
-    if (res.data && typeof res.data.full_name === "string") {
+    repoInfo = res.data || null;
+    const ownerType = repoInfo?.owner?.type;
+    if (ownerType === "Organization") {
+      checks[1].detail = COPY.errors.repoOrgOwned.message;
+      checks[1].code = "repo_org_owned";
+    } else if (repoInfo && typeof repoInfo.full_name === "string") {
       checks[1].ok = true;
-      checks[1].detail = `Connected to ${res.data.full_name}.`;
+      checks[1].detail = `Connected to ${repoInfo.full_name}.`;
     } else {
-      checks[1].detail = "Unexpected repository response shape.";
+      checks[1].detail = COPY.errors.repoNotFound.message;
+      checks[1].code = "repo_not_found";
+    }
+
+    if (repoInfo && repoInfo.private === true) {
+      checks[2].ok = true;
+      checks[2].detail = "Repository is private.";
+    } else if (repoInfo && repoInfo.private === false) {
+      checks[2].detail = COPY.errors.repoPublic.message;
+      checks[2].code = "repo_public";
+    } else {
+      checks[2].detail = "Could not verify repository visibility.";
+      checks[2].code = "repo_not_found";
     }
   } catch (err) {
-    checks[1].detail = redactToken(err.message, cleanToken);
+    if (err instanceof ApiError && err.status === 404) {
+      checks[1].detail = login
+        ? COPY.errors.tokenCannotSeeRepo.message
+        : COPY.errors.repoNotFound.message;
+      checks[1].code = login ? "token_cannot_see_repo" : "repo_not_found";
+      checks[2].detail = "Could not verify privacy until the repo is reachable.";
+      checks[2].code = checks[1].code;
+    } else if (err instanceof ApiError && err.status === 403) {
+      checks[1].detail = COPY.errors.tokenCannotSeeRepo.message;
+      checks[1].code = "token_cannot_see_repo";
+      checks[2].detail = COPY.errors.tokenCannotSeeRepo.message;
+      checks[2].code = "token_cannot_see_repo";
+    } else {
+      checks[1].detail = redactToken(err.message, cleanToken);
+      checks[2].detail = "Could not verify repository visibility.";
+    }
   }
 
-  // Check 3: GET /repos/{repo}/contents/profile.yaml
+  // 4. GET /repos/{repo}/contents/profile.yaml
   try {
     const res = await client.request(`/repos/${cleanRepo}/contents/profile.yaml`, {
       useCache: false,
     });
     if (res.data && typeof res.data.name === "string") {
-      checks[2].ok = true;
-      checks[2].detail = "Contents: Read-only confirmed.";
-    } else {
-      checks[2].detail = "Could not read profile.yaml.";
-    }
-  } catch (err) {
-    checks[2].detail = redactToken(err.message, cleanToken);
-  }
-
-  // Check 4: GET /repos/{repo}/issues?per_page=1
-  try {
-    const res = await client.request(`/repos/${cleanRepo}/issues?per_page=1`, {
-      useCache: false,
-    });
-    if (Array.isArray(res.data)) {
       checks[3].ok = true;
-      checks[3].detail = "Issues read access confirmed.";
+      checks[3].detail = "Contents read access confirmed.";
     } else {
-      checks[3].detail = "Unexpected issues response shape.";
+      checks[3].detail = "Could not read profile.yaml.";
     }
   } catch (err) {
     checks[3].detail = redactToken(err.message, cleanToken);
   }
 
-  return { ok: checks.every((c) => c.ok), checks };
+  // 5. GET /repos/{repo}/issues?per_page=1
+  try {
+    const res = await client.request(`/repos/${cleanRepo}/issues?per_page=1`, {
+      useCache: false,
+    });
+    if (Array.isArray(res.data)) {
+      checks[4].ok = true;
+      checks[4].detail = "Issues read access confirmed.";
+    } else {
+      checks[4].detail = "Unexpected issues response shape.";
+    }
+  } catch (err) {
+    checks[4].detail = redactToken(err.message, cleanToken);
+  }
+
+  return { ok: checks.every((c) => c.ok), checks, login, repoInfo };
 }
