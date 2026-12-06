@@ -1,12 +1,13 @@
-/** Scrip Web entrypoint (complete v0: SETUP, TODAY, NOTES, THREADS, SOURCES). */
+/** Scrip Web entrypoint (S3: #start wizard, #setup, #expired, #today, #notes, #threads, #sources). */
 
 import { isSignedIn, signOut } from "./auth.js";
 import { navigateTo, resolveRoute } from "./router.js";
 import { renderNotesScreen } from "./ui/notes.js";
-import { renderSetupScreen } from "./ui/setup.js";
+import { renderExpiredKeyScreen, renderSetupScreen } from "./ui/setup.js";
 import { renderSourcesScreen } from "./ui/sources.js";
 import { renderThreadsScreen } from "./ui/threads.js";
 import { renderTodayScreen } from "./ui/today.js";
+import { renderWizardScreen } from "./ui/wizard.js";
 
 const appEl = document.getElementById("app");
 const toastEl = document.getElementById("toast");
@@ -51,16 +52,42 @@ function renderCurrentRoute() {
   const callbacks = {
     onUnauthorized: () => {
       signOut();
-      showToast("Token rejected or expired. Sign in again.");
-      navigateTo("setup");
+      showToast("Your access key expired or was rejected.");
+      navigateTo("expired");
       renderCurrentRoute();
     },
     showToast,
   };
 
-  if (route === "setup") {
+  if (route === "start") {
+    renderWizardScreen(appEl, {
+      onComplete: () => {
+        navigateTo("today");
+        renderCurrentRoute();
+      },
+      onSignInRoute: () => {
+        navigateTo("setup");
+        renderCurrentRoute();
+      },
+      showToast,
+    });
+  } else if (route === "expired") {
+    renderExpiredKeyScreen(appEl, {
+      onBackToSignIn: () => {
+        navigateTo("setup");
+        renderCurrentRoute();
+      },
+    });
+  } else if (route === "setup") {
     renderSetupScreen(appEl, {
-      onSignedIn: () => navigateTo("today"),
+      onSignedIn: () => {
+        navigateTo("today");
+        renderCurrentRoute();
+      },
+      onStartWizard: () => {
+        navigateTo("start");
+        renderCurrentRoute();
+      },
       showToast,
     });
   } else if (route === "today") {
@@ -78,7 +105,7 @@ if (signOutBtn) {
   signOutBtn.addEventListener("click", () => {
     signOut();
     showToast("Signed out. Cleared all local Scrip data.");
-    navigateTo("setup");
+    navigateTo("start");
     renderCurrentRoute();
   });
 }

@@ -37,3 +37,19 @@ node --test
 - [ ] **12. SIGN OUT:** Click **Sign Out** and verify every `scrip.*` key is removed from both `localStorage` and `sessionStorage`.
 - [ ] **13. Mobile 375px:** Test in DevTools mobile view (`375px` width); confirm zero horizontal page scroll (only nav row, day strip, and sources table scroll horizontally).
 - [ ] **14. CI:** Confirm **Actions → Scrip Web CI** (`node --test`) is green on `main`.
+
+## Privacy Notice
+
+> Your notes stay in your private GitHub repo. This website does not store them. To find topics in your notes, Scrip sends them to Google's Gemini. On Google's free tier, Google may use that text to improve its products, and people may review it. If that is not OK, turn on billing for your Gemini key; paid use is not used that way. [Read Google's terms](https://ai.google.dev/gemini-api/terms)
+>
+> The access key you give this website can read your private notes and post to your issues. Keep it private and let it expire.
+
+## S3 Guided Setup & UX Checklist (Manual Verification)
+
+- [ ] Complete `#start` Welcome → Step 5 on a fresh second GitHub account in ≤ 12 minutes.
+- [ ] Verify public repo is blocked in Step 3 with the Settings visibility fix message.
+- [ ] Close and reopen the tab mid-wizard; confirm `#start` resumes at the saved step.
+- [ ] Complete the wizard using **keyboard only** (Tab / Shift+Tab / Enter / Space).
+- [ ] Verify **375px mobile width** on `#start`, `#setup`, `#expired`, and `#today` has zero horizontal scroll.
+- [ ] Verify **Health Strip** (teal / pink / yellow) and **Update Banner** (`UPDATE` dialog → `/update` poll) on `#today`.
+- [ ] Verify **Change delivery time** cron calculator on `#setup` and **Expired key** screen on `#expired`.

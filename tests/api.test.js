@@ -135,7 +135,7 @@ test("testConnection passes for good owner token and fails cleanly for wrong own
   const okFetch = async (url) => {
     if (url.endsWith("/user")) return makeResponse({ status: 200, jsonData: { login: "AaditJain11" } });
     if (url.endsWith("/repos/AaditJain11/Scrip")) {
-      return makeResponse({ status: 200, jsonData: { full_name: "AaditJain11/Scrip" } });
+      return makeResponse({ status: 200, jsonData: { full_name: "AaditJain11/Scrip", private: true, owner: { type: "User" } } });
     }
     if (url.endsWith("/contents/profile.yaml")) {
       return makeResponse({ status: 200, jsonData: { name: "profile.yaml" } });
@@ -148,7 +148,7 @@ test("testConnection passes for good owner token and fails cleanly for wrong own
 
   const good = await testConnection({ repo: "AaditJain11/Scrip", token: "pat_ok", fetchFn: okFetch });
   assert.equal(good.ok, true);
-  assert.equal(good.checks.filter((c) => c.ok).length, 4);
+  assert.equal(good.checks.filter((c) => c.ok).length, 5);
 
   const wrongOwner = await testConnection({
     repo: "AaditJain11/Scrip",
@@ -160,7 +160,7 @@ test("testConnection passes for good owner token and fails cleanly for wrong own
   });
   assert.equal(wrongOwner.ok, false);
   assert.equal(wrongOwner.checks[0].ok, false);
-  assert.match(wrongOwner.checks[0].detail, /SomeoneElse/);
+  assert.equal(wrongOwner.checks[0].code, "wrong_user");
 
   const noIssues = await testConnection({
     repo: "AaditJain11/Scrip",
@@ -171,7 +171,7 @@ test("testConnection passes for good owner token and fails cleanly for wrong own
     },
   });
   assert.equal(noIssues.ok, false);
-  assert.equal(noIssues.checks[3].ok, false);
+  assert.equal(noIssues.checks[4].ok, false);
 });
 
 test("GitHubApiClient sets cache: no-store when useCache is false (polling freshness)", async () => {
@@ -187,4 +187,38 @@ test("GitHubApiClient sets cache: no-store when useCache is false (polling fresh
   });
   await client.fetchIssueComments(9);
   assert.equal(seen[0], "no-store");
+});
+
+test("testConnection blocks public repos (S5) and organization-owned repos (S4)", async () => {
+  const pubFetch = async (url) => {
+    if (url.endsWith("/user")) return makeResponse({ status: 200, jsonData: { login: "example-user" } });
+    if (url.endsWith("/repos/example-user/scrip")) {
+      return makeResponse({
+        status: 200,
+        jsonData: { full_name: "example-user/scrip", private: false, owner: { type: "User" } },
+      });
+    }
+    if (url.includes("/contents/profile.yaml")) return makeResponse({ status: 200, jsonData: { name: "profile.yaml" } });
+    return makeResponse({ status: 200, jsonData: [] });
+  };
+  const pubRes = await testConnection({ repo: "example-user/scrip", token: "tok", fetchFn: pubFetch });
+  assert.equal(pubRes.ok, false);
+  assert.equal(pubRes.checks[2].ok, false);
+  assert.equal(pubRes.checks[2].code, "repo_public");
+
+  const orgFetch = async (url) => {
+    if (url.endsWith("/user")) return makeResponse({ status: 200, jsonData: { login: "my-org" } });
+    if (url.endsWith("/repos/my-org/scrip")) {
+      return makeResponse({
+        status: 200,
+        jsonData: { full_name: "my-org/scrip", private: true, owner: { type: "Organization" } },
+      });
+    }
+    if (url.includes("/contents/profile.yaml")) return makeResponse({ status: 200, jsonData: { name: "profile.yaml" } });
+    return makeResponse({ status: 200, jsonData: [] });
+  };
+  const orgRes = await testConnection({ repo: "my-org/scrip", token: "tok", fetchFn: orgFetch });
+  assert.equal(orgRes.ok, false);
+  assert.equal(orgRes.checks[1].ok, false);
+  assert.equal(orgRes.checks[1].code, "repo_org_owned");
 });
