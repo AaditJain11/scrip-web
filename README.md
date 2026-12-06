@@ -10,7 +10,7 @@ Thin, zero-backend, static web interface for the **Scrip** one-week test, hosted
 - Reads `AaditJain11/Scrip` via the GitHub REST API (`X-GitHub-Api-Version: 2026-03-10`) with ETag caching in `sessionStorage`, and writes exclusively via `POST /repos/{repo}/issues/{n}/comments`.
 
 ## Token Setup (W3)
-Create a **14-day fine-grained Personal Access Token** scoped only to `AaditJain11/Scrip` with:
+Create a **30-day fine-grained Personal Access Token** scoped only to `AaditJain11/Scrip` with:
 - **Issues:** Read and write
 - **Contents:** Read-only
 - **Metadata:** Read-only
@@ -44,12 +44,31 @@ node --test
 >
 > The access key you give this website can read your private notes and post to your issues. Keep it private and let it expire.
 
-## S3 Guided Setup & UX Checklist (Manual Verification)
+## S3 Manual UX & Error-Row Checklist
 
-- [ ] Complete `#start` Welcome → Step 5 on a fresh second GitHub account in ≤ 12 minutes.
-- [ ] Verify public repo is blocked in Step 3 with the Settings visibility fix message.
-- [ ] Close and reopen the tab mid-wizard; confirm `#start` resumes at the saved step.
-- [ ] Complete the wizard using **keyboard only** (Tab / Shift+Tab / Enter / Space).
-- [ ] Verify **375px mobile width** on `#start`, `#setup`, `#expired`, and `#today` has zero horizontal scroll.
-- [ ] Verify **Health Strip** (teal / pink / yellow) and **Update Banner** (`UPDATE` dialog → `/update` poll) on `#today`.
-- [ ] Verify **Change delivery time** cron calculator on `#setup` and **Expired key** screen on `#expired`.
+### Screens & Accessibility
+- [ ] `#start` Welcome → Steps 1–5 complete end-to-end on a fresh second GitHub account in ≤ 12 minutes.
+- [ ] Closing and reopening the tab resumes at the saved step (`localStorage["scrip.wizard"]`).
+- [ ] Keyboard-only completion (Tab / Shift+Tab / Enter / Space) with visible focus rings on every control.
+- [ ] `375px` mobile width has zero horizontal scroll across `#start`, `#setup`, `#expired`, `#today`, `#notes`, `#threads`, `#sources`.
+- [ ] `prefers-reduced-motion: reduce` disables transitions cleanly.
+- [ ] Health Strip on `#today` shows teal (healthy), pink (open `scrip-error`), and yellow (no run after 09:30 local).
+- [ ] Update Banner on `#today` opens `UPDATE` confirmation dialog with `"Action needed"`, posts `/update`, and polls confirmation.
+- [ ] Delivery-time card on `#setup` reads current schedule from `.github/workflows/daily.yml`, converts local time to UTC cron, and links to GitHub's web editor.
+- [ ] `#expired` screen appears on 401 with the pre-filled 30-day token link.
+
+### Section 8.4 Error Rows
+- [ ] Repo not found (404)
+- [ ] Repo is public (blocked in Step 3 + Settings link)
+- [ ] Repo owned by an organization
+- [ ] Key belongs to another user
+- [ ] Key cannot see the repo (missing "Only select repositories")
+- [ ] Key rejected (401)
+- [ ] Key cannot write issues (403 on Step 4)
+- [ ] Gemini secret missing
+- [ ] Gemini key invalid (distinct from model unavailable)
+- [ ] Gemini model unavailable
+- [ ] Gemini rate limited (429)
+- [ ] Sample feed fetch failed (non-blocking warning)
+- [ ] Check or setup issue timed out (Actions link)
+- [ ] Network offline

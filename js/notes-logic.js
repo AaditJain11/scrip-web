@@ -1,4 +1,4 @@
-/** Pure helpers for NOTES screen (Section 6.3). */
+/** Pure helpers for NOTES screen (Section 6.3, Tracks M3). */
 
 /**
  * Filter markdown files in notes/ and sort newest first by filename.
@@ -30,13 +30,16 @@ export function extractUnderstoodPreview(body, maxChars = 140) {
 }
 
 /**
- * Filter loaded note view models by region, topic, and case-insensitive text query.
+ * Filter loaded note view models by track, region, topic, and case-insensitive text query.
  * @param {Array<Record<string, any>>} notes
- * @param {{region?: string, topic?: string, query?: string}} filters
+ * @param {{track?: string, region?: string, topic?: string, query?: string}} filters
  */
-export function filterNotes(notes, { region = "all", topic = "all", query = "" } = {}) {
+export function filterNotes(notes, { track = "all", region = "all", topic = "all", query = "" } = {}) {
   const q = String(query || "").trim().toLowerCase();
   return notes.filter((n) => {
+    if (track !== "all" && (n.track || "") !== track) {
+      return false;
+    }
     if (region !== "all" && n.region !== region) {
       return false;
     }
@@ -44,7 +47,7 @@ export function filterNotes(notes, { region = "all", topic = "all", query = "" }
       return false;
     }
     if (q) {
-      const hay = `${n.title} ${n.source} ${(n.topics || []).join(" ")} ${n.body}`.toLowerCase();
+      const hay = `${n.title} ${n.source} ${n.track || ""} ${(n.topics || []).join(" ")} ${n.body}`.toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;

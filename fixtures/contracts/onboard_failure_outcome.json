@@ -1,0 +1,7 @@
+{
+  "labels_added": [
+    "scrip-setup-failed"
+  ],
+  "comment": "Setup could not be applied. No files were changed:\n\n- track_mix: must be a non-empty object mapping track IDs to weights.\n- tracks: must be a non-empty object.\n- level: must be one of ['learning the basics', 'curious generalist', 'experienced'].\n- timezone: invalid IANA timezone 'Not/A_Zone'.",
+  "closed": true
+}

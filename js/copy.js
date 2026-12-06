@@ -1,4 +1,4 @@
-/** Centralized user-visible copy for Scrip Web guided setup, errors, health, and updates (Section 8.3–8.5, 9). */
+/** Centralized user-visible copy for Scrip Web guided setup, errors, health, and updates (Section 8.3–8.5, 9, Tracks M3). */
 
 export const COPY = Object.freeze({
   privacy: Object.freeze({
@@ -15,9 +15,9 @@ export const COPY = Object.freeze({
 
   welcome: Object.freeze({
     eyebrow: "GUIDED SETUP",
-    title: "Your private daily finance reading agent.",
+    title: "Your private daily reading agent.",
     lines: Object.freeze([
-      "Scrip picks three finance reads each morning and saves your short reflections.",
+      "Scrip picks three AI, ML, or finance reads each morning and saves your short reflections.",
       "Your open questions shape what Scrip finds for you tomorrow.",
       "Everything lives in your own private GitHub repo at zero cost.",
     ]),
@@ -31,7 +31,7 @@ export const COPY = Object.freeze({
     Object.freeze({
       id: "step1",
       number: 1,
-      total: 5,
+      total: 6,
       timeLeft: "About 8 min left",
       title: "Make your private copy",
       intro: "First, copy the Scrip template into your own GitHub account.",
@@ -44,6 +44,7 @@ export const COPY = Object.freeze({
       openBtn: "Open GitHub",
       repoLabel: "Your repository (username/name)",
       repoPlaceholder: "yourname/scrip",
+      honestLimit: "We can't verify this repo yet until you connect your access key in step 3.",
       nextBtn: "I created it",
       stuck: Object.freeze([
         "Can't see the Private option? Personal GitHub accounts get free private repos — check that you are signed in.",
@@ -54,7 +55,7 @@ export const COPY = Object.freeze({
     Object.freeze({
       id: "step2",
       number: 2,
-      total: 5,
+      total: 6,
       timeLeft: "About 6 min left",
       title: "Add your free Gemini key",
       intro:
@@ -75,7 +76,7 @@ export const COPY = Object.freeze({
     Object.freeze({
       id: "step3",
       number: 3,
-      total: 5,
+      total: 6,
       timeLeft: "About 4 min left",
       title: "Connect this website",
       intro:
@@ -97,8 +98,8 @@ export const COPY = Object.freeze({
     Object.freeze({
       id: "step4",
       number: 4,
-      total: 5,
-      timeLeft: "About 2 min left",
+      total: 6,
+      timeLeft: "About 3 min left",
       title: "Check everything",
       intro: "We'll ask your repo to test itself. This takes about a minute.",
       runCheckBtn: "Run self-check",
@@ -112,32 +113,82 @@ export const COPY = Object.freeze({
       ]),
     }),
     Object.freeze({
-      id: "step5",
+      id: "step5a",
       number: 5,
-      total: 5,
+      total: 6,
       timeLeft: "About 2 min left",
-      title: "Make it yours",
-      intro: "Choose your starting feeds and topics. You can change any of these later.",
-      presets: Object.freeze([
+      title: "What are you curious about?",
+      intro: "Pick one interest or combine both. You can adjust the split later with /split.",
+      trackCards: Object.freeze([
         Object.freeze({
-          id: "india",
-          title: "India first",
-          desc: "Five Indian finance sources plus two global feeds (80/20 mix).",
-          defaultMix: "india_heavy",
+          id: "ai-ml",
+          title: "AI and Machine Learning",
+          desc: "LLMs, agents, ML systems, and research papers from verified blogs and arXiv.",
         }),
         Object.freeze({
-          id: "global",
-          title: "Global",
-          desc: "Fewer sources for now, so expect more research papers.",
-          defaultMix: "global_heavy",
+          id: "finance",
+          title: "Finance and Markets",
+          desc: "Macro, central banking, markets, valuation, and quant research.",
         }),
         Object.freeze({
-          id: "blank",
-          title: "Start blank",
-          desc: "arXiv research papers only plus any feeds you add.",
-          defaultMix: "balanced",
+          id: "both",
+          title: "Both",
+          desc: "Mix AI & ML and Finance in your daily picks, steered to your chosen split.",
         }),
       ]),
+      splitHeading: "How much of each?",
+      splitPresets: Object.freeze([
+        Object.freeze({ id: "50-50", label: "50 / 50", aiMlPct: 50 }),
+        Object.freeze({ id: "70-30", label: "70 / 30 (More AI & ML)", aiMlPct: 70 }),
+        Object.freeze({ id: "30-70", label: "30 / 70 (More Finance)", aiMlPct: 30 }),
+      ]),
+      nextBtn: "Continue",
+      stuck: Object.freeze([
+        "Not sure? Pick Both at 50/50 — you can rebalance anytime by commenting /split ai-ml 70 on any Scrip issue.",
+        "Single-track setups only fetch feeds and papers for that track.",
+      ]),
+    }),
+    Object.freeze({
+      id: "step5b",
+      number: 6,
+      total: 6,
+      timeLeft: "About 1 min left",
+      title: "Make it yours",
+      intro: "Choose your starting feeds and topics for each track. You can change any of these later.",
+      trackPresets: Object.freeze({
+        "ai-ml": Object.freeze([
+          Object.freeze({
+            id: "default",
+            title: "AI & ML default",
+            desc: "Eight verified AI/ML blogs plus arXiv cs.LG, cs.AI, cs.CL, and stat.ML papers.",
+          }),
+          Object.freeze({
+            id: "research-only",
+            title: "Research only",
+            desc: "arXiv AI and ML papers only plus any feeds you add.",
+          }),
+        ]),
+        finance: Object.freeze([
+          Object.freeze({
+            id: "india",
+            title: "India first",
+            desc: "Five Indian finance sources plus two global feeds (80/20 mix).",
+            defaultMix: "india_heavy",
+          }),
+          Object.freeze({
+            id: "global",
+            title: "Global",
+            desc: "Fewer sources for now, so expect more research papers.",
+            defaultMix: "global_heavy",
+          }),
+          Object.freeze({
+            id: "blank",
+            title: "Start blank",
+            desc: "arXiv research papers only plus any feeds you add.",
+            defaultMix: "balanced",
+          }),
+        ]),
+      }),
       regionMixOptions: Object.freeze([
         Object.freeze({ id: "india_heavy", label: "India first (80/20)" }),
         Object.freeze({ id: "balanced", label: "Balanced (50/50)" }),
@@ -148,12 +199,15 @@ export const COPY = Object.freeze({
         "curious generalist",
         "experienced",
       ]),
-      interestsPlaceholder: "Example: Indian banking, bond yields, and valuation case studies",
+      interestsPlaceholders: Object.freeze({
+        "ai-ml": "Example: LLMs, agents, inference efficiency, and mechanistic interpretability",
+        finance: "Example: Indian banking, bond yields, and valuation case studies",
+      }),
       startBtn: "Start my Scrip",
       progressApplying: "Applying your settings",
       progressFetching: "Fetching today's picks (about 2 to 3 minutes)",
       stuck: Object.freeze([
-        "Pick at least 3 topics to enable Start my Scrip.",
+        "Pick at least 3 topics per active track to enable Start my Scrip.",
         "Extra sources must be HTTPS RSS or Atom feed URLs (up to 5).",
         "Taking more than 5 minutes? Check the Actions tab for Scrip On Setup.",
       ]),

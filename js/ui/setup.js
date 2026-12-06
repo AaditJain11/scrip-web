@@ -1,11 +1,11 @@
-/** SETUP screen: manual sign-in, guided setup shortcut, Change delivery time card (S11), and #expired screen (Section 9). */
+/** SETUP screen: manual sign-in, guided setup shortcut, S48 Change delivery time card, and #expired screen. */
 
-import { testConnection } from "../api.js";
+import { GitHubApiClient, testConnection } from "../api.js";
 import { getRepo, getToken, isSignedIn, saveCredentials } from "../auth.js";
-import { COPY } from "../copy.js";
-import { localTimeToUtcCron } from "../cron.js";
 import { safeHttpsUrl } from "../config.js";
-import { buildDailyWorkflowEditUrl, buildPreFilledTokenUrl } from "../urls.js";
+import { COPY } from "../copy.js";
+import { localTimeToUtcCron, parseDailyWorkflowCron, utcCronToLocalHHMM } from "../cron.js";
+import { buildDailyWorkflowEditUrl, buildPreFilledTokenUrl } from "../links.js";
 import { extractOwnerFromRepo } from "../wizard-state.js";
 
 function _el(tag, className, text) {
@@ -15,7 +15,7 @@ function _el(tag, className, text) {
   return node;
 }
 
-function _renderDeliveryTimeCard(repo, showToast) {
+function _renderDeliveryTimeCard(repo, token, showToast) {
   const card = _el("section", "card card-teal delivery-card");
   card.append(_el("p", "eyebrow", COPY.deliveryTime.eyebrow));
   card.append(_el("h2", "section-title", COPY.deliveryTime.title));
@@ -27,6 +27,10 @@ function _renderDeliveryTimeCard(repo, showToast) {
     // Keep default
   }
 
+  const currentLine = _el("p", "mono", "Current schedule: reading daily.yml...");
+  currentLine.setAttribute("aria-live", "polite");
+  card.append(currentLine);
+
   const row = _el("div", "delivery-controls");
   const timeInput = _el("input", "text-input");
   timeInput.type = "time";
@@ -37,7 +41,6 @@ function _renderDeliveryTimeCard(repo, showToast) {
   tzInput.type = "text";
   tzInput.value = defaultTz;
   tzInput.setAttribute("aria-label", "IANA timezone");
-
   row.append(timeInput, tzInput);
   card.append(row);
 
@@ -45,6 +48,43 @@ function _renderDeliveryTimeCard(repo, showToast) {
   const explainP = _el("p", "delivery-explain");
   const dstP = _el("p", "mono delivery-dst", COPY.deliveryTime.note);
   card.append(cronBox, explainP, dstP);
+
+  let fetchedCron = null;
+
+  function updateCurrentDisplay() {
+    const tz = tzInput.value.trim() || "UTC";
+    if (!fetchedCron) return;
+    if (!fetchedCron.ok) {
+      currentLine.textContent = "Current schedule: custom schedule";
+      return;
+    }
+    try {
+      const localHHMM = utcCronToLocalHHMM(fetchedCron.hour, fetchedCron.minute, tz);
+      currentLine.textContent = `Current schedule: ${localHHMM} in ${tz} (cron: "${fetchedCron.cron}")`;
+    } catch {
+      currentLine.textContent = `Current schedule: cron "${fetchedCron.cron}" (UTC)`;
+    }
+  }
+
+  // S48: read current schedule from .github/workflows/daily.yml via Contents API
+  if (token && repo) {
+    const api = new GitHubApiClient({ token, repo });
+    api
+      .fetchRawText(".github/workflows/daily.yml")
+      .then((yamlText) => {
+        if (!yamlText) {
+          currentLine.textContent = "Current schedule: daily.yml not found";
+          return;
+        }
+        fetchedCron = parseDailyWorkflowCron(yamlText);
+        updateCurrentDisplay();
+      })
+      .catch(() => {
+        currentLine.textContent = "Current schedule: unavailable";
+      });
+  } else {
+    currentLine.textContent = "Current schedule: default 01:30 UTC";
+  }
 
   function updateCron() {
     const [hh, mm] = (timeInput.value || "07:00").split(":").map(Number);
@@ -56,6 +96,7 @@ function _renderDeliveryTimeCard(repo, showToast) {
       cronBox.textContent = "Invalid time or timezone";
       explainP.textContent = err.message;
     }
+    updateCurrentDisplay();
   }
   timeInput.addEventListener("input", updateCron);
   tzInput.addEventListener("input", updateCron);
@@ -86,17 +127,13 @@ function _renderDeliveryTimeCard(repo, showToast) {
   return card;
 }
 
-/**
- * Render the #setup screen (manual sign-in + guided wizard link + Change delivery time card).
- * @param {HTMLElement} container
- * @param {{onSignedIn: () => void, onStartWizard?: () => void, showToast: (msg: string) => void}} callbacks
- */
 export function renderSetupScreen(container, { onSignedIn, onStartWizard, showToast }) {
   container.replaceChildren();
 
   const card = _el("section", "card setup-card");
   card.append(_el("p", "eyebrow", "CONNECT TO YOUR PRIVATE SCRIP REPO"));
   card.append(_el("h1", "setup-title", "Sign in to Scrip Web"));
+  card.append(_el("p", "mono", "Use a 30-day fine-grained access key with Issues (read/write) and Contents (read-only)."));
 
   if (onStartWizard && !isSignedIn()) {
     const wizRow = _el("div", "btn-row setup-wizard-cta");
@@ -119,7 +156,7 @@ export function renderSetupScreen(container, { onSignedIn, onStartWizard, showTo
   repoGroup.append(repoLabel, repoInput);
 
   const tokenGroup = _el("div", "field-group");
-  const tokenLabel = _el("label", "field-label", "GitHub Fine-Grained Access Key");
+  const tokenLabel = _el("label", "field-label", "GitHub Fine-Grained Access Key (30-day)");
   tokenLabel.setAttribute("for", "setup-token");
   const tokenInput = _el("input", "text-input");
   tokenInput.id = "setup-token";
@@ -136,6 +173,7 @@ export function renderSetupScreen(container, { onSignedIn, onStartWizard, showTo
   rememberWrap.append(rememberBox, document.createTextNode(" Remember on this device"));
 
   const statusSlot = _el("div", "setup-status");
+  statusSlot.setAttribute("aria-live", "polite");
   let lastCheckPassed = false;
 
   const btnRow = _el("div", "btn-row");
@@ -186,18 +224,12 @@ export function renderSetupScreen(container, { onSignedIn, onStartWizard, showTo
   card.append(repoGroup, tokenGroup, rememberWrap, btnRow, statusSlot);
   container.append(card);
 
-  // Section 9 / S11: Change delivery time card when a valid repo is known
   const currentRepo = getRepo();
   if (currentRepo) {
-    container.append(_renderDeliveryTimeCard(currentRepo, showToast));
+    container.append(_renderDeliveryTimeCard(currentRepo, getToken(), showToast));
   }
 }
 
-/**
- * Section 9: Expired key screen (#expired).
- * @param {HTMLElement} container
- * @param {{onBackToSignIn: () => void}} callbacks
- */
 export function renderExpiredKeyScreen(container, { onBackToSignIn }) {
   container.replaceChildren();
   const card = _el("section", "card card-yellow setup-card");

@@ -1,0 +1,221 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { COPY } from "../js/copy.js";
+import { filterNotes } from "../js/notes-logic.js";
+import { normalizePickIssue } from "../js/state.js";
+import { computeWeeklyStats } from "../js/stats.js";
+import {
+  AI_ML_TOPICS,
+  ALL_TOPICS,
+  TRACK_CATALOG,
+  buildSetupIssuePayloadV2,
+  computeTrackMix,
+  estimateWeeklyPicks,
+} from "../js/wizard-state.js";
+
+const ROOT = path.resolve(
+  import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname),
+  "..",
+);
+const CONTRACTS_DIR = path.join(ROOT, "fixtures", "contracts");
+
+test("buildSetupIssuePayloadV2 matches real fixtures/contracts/setup_issue_dual_track.json", () => {
+  const contractIssue = JSON.parse(
+    fs.readFileSync(path.join(CONTRACTS_DIR, "setup_issue_dual_track.json"), "utf-8"),
+  );
+  const m = /<!--\s*scrip:setup\s+(\{[\s\S]*?\})\s*-->/.exec(contractIssue.body);
+  assert.ok(m, "Missing scrip:setup block in contract");
+  const contractPayload = JSON.parse(m[1]);
+
+  const built = buildSetupIssuePayloadV2({
+    trackMix: contractPayload.track_mix,
+    tracks: {
+      "ai-ml": {
+        preset: contractPayload.tracks["ai-ml"].preset,
+        topics: contractPayload.tracks["ai-ml"].topics,
+        interests: contractPayload.tracks["ai-ml"].interests,
+      },
+      finance: {
+        preset: contractPayload.tracks.finance.preset,
+        topics: contractPayload.tracks.finance.topics,
+        interests: contractPayload.tracks.finance.interests,
+        regionMix: contractPayload.tracks.finance.region_mix,
+      },
+    },
+    level: contractPayload.level,
+    timezone: contractPayload.timezone,
+    extraSources: contractPayload.extra_sources,
+  });
+
+  assert.equal(built.ok, true);
+  assert.equal(built.issue.title, contractIssue.title);
+  assert.deepEqual(built.issue.labels, contractIssue.labels);
+  assert.deepEqual(built.payload, contractPayload);
+  assert.equal(built.issue.body, contractIssue.body);
+});
+
+test("buildSetupIssuePayloadV2 validates single-track and rejects every invalid v2 field", () => {
+  // Valid AI/ML-only with an AI/ML extra source (region: null)
+  const okAi = buildSetupIssuePayloadV2({
+    trackMix: { "ai-ml": 1.0 },
+    tracks: {
+      "ai-ml": {
+        preset: "default",
+        topics: AI_ML_TOPICS.slice(0, 3),
+        interests: "LLMs and inference",
+      },
+    },
+    level: "experienced",
+    timezone: "UTC",
+    extraSources: [
+      { url: "https://example.com/ai.xml", track: "ai-ml", tier: "trusted", region: null },
+    ],
+  });
+  assert.equal(okAi.ok, true);
+  assert.equal(okAi.payload.v, 2);
+  assert.equal(okAi.payload.extra_sources[0].region, null);
+
+  // Invalid trackMix weights rejected
+  const badMix = buildSetupIssuePayloadV2({
+    trackMix: { "ai-ml": 0.65, finance: 0.25 },
+    tracks: {
+      "ai-ml": { preset: "default", topics: AI_ML_TOPICS.slice(0, 3), interests: "" },
+      finance: { preset: "india", topics: ALL_TOPICS.slice(0, 3), interests: "", regionMix: "india_heavy" },
+    },
+    level: "curious generalist",
+    timezone: "UTC",
+    extraSources: [],
+  });
+  assert.equal(badMix.ok, false);
+  assert.ok(badMix.errors.length >= 2);
+
+  // Invalid per-track, level, timezone, and extra_sources fields collected together
+  const bad = buildSetupIssuePayloadV2({
+    trackMix: { "ai-ml": 0.7, finance: 0.3 },
+    tracks: {
+      "ai-ml": {
+        preset: "nonexistent",
+        topics: AI_ML_TOPICS.slice(0, 2),
+        interests: "x".repeat(201),
+        regionMix: "india_heavy",
+      },
+      finance: {
+        preset: "india",
+        topics: ALL_TOPICS.slice(0, 3),
+        interests: "ok",
+        regionMix: "bad_mix",
+      },
+    },
+    level: "invalid",
+    timezone: "Bad/Zone",
+    extraSources: [
+      { url: "https://example.com/a.xml", track: "ai-ml", tier: "trusted", region: "india" },
+    ],
+  });
+  assert.equal(bad.ok, false);
+  assert.ok(bad.errors.length >= 6, `Expected >=6 errors, got ${bad.errors.length}`);
+});
+
+test("computeTrackMix and estimateWeeklyPicks work for single-track and all 10% slider steps", () => {
+  assert.deepEqual(computeTrackMix("ai-ml", 70), { "ai-ml": 1.0 });
+  assert.deepEqual(computeTrackMix("finance", 30), { finance: 1.0 });
+  assert.deepEqual(estimateWeeklyPicks({ "ai-ml": 1.0 }, 21), { "ai-ml": 21 });
+
+  for (let pct = 10; pct <= 90; pct += 10) {
+    const mix = computeTrackMix("both", pct);
+    assert.ok(Math.abs(mix["ai-ml"] + mix.finance - 1.0) < 1e-6);
+    const est = estimateWeeklyPicks(mix, 21);
+    assert.equal(est["ai-ml"] + est.finance, 21);
+    assert.ok(est["ai-ml"] >= 1 && est.finance >= 1);
+  }
+});
+
+test("normalizePickIssue parses real pick_issue_ai_ml.json (nullable region, track:ai-ml) and pick_issue.json", () => {
+  const aiContract = JSON.parse(
+    fs.readFileSync(path.join(CONTRACTS_DIR, "pick_issue_ai_ml.json"), "utf-8"),
+  );
+  const aiPick = normalizePickIssue({
+    number: 42,
+    state: "open",
+    html_url: "https://github.com/example-user/scrip/issues/42",
+    labels: aiContract.labels.map((name) => ({ name })),
+    body: aiContract.body,
+  });
+  assert.equal(aiPick.valid, true);
+  assert.equal(aiPick.track, "ai-ml");
+  assert.equal(aiPick.region, null);
+  assert.equal(aiPick.promptBlocks?.length, 3);
+  for (const blk of aiPick.promptBlocks) {
+    assert.ok(!/buying or selling/i.test(blk.text), "AI/ML prompt must not contain finance advice wording");
+  }
+
+  const finContract = JSON.parse(
+    fs.readFileSync(path.join(CONTRACTS_DIR, "pick_issue.json"), "utf-8"),
+  );
+  const finPick = normalizePickIssue({
+    number: 43,
+    state: "open",
+    html_url: "https://github.com/example-user/scrip/issues/43",
+    labels: finContract.labels.map((name) => ({ name })),
+    body: finContract.body,
+  });
+  assert.equal(finPick.valid, true);
+  assert.equal(finPick.track, "finance");
+  assert.equal(finPick.region, "india");
+});
+
+test("computeWeeklyStats aggregates by_track and handles AI/ML-only (regionTotal=0)", () => {
+  const stats = {
+    days: {
+      "2026-12-04": { picks: 3, notes: 2, skipped: 0, expired: 0, by_region: { india: 1, global: 0 }, by_track: { "ai-ml": 2, finance: 1 } },
+      "2026-12-05": { picks: 3, notes: 1, skipped: 1, expired: 0, by_region: { india: 0, global: 1 }, by_track: { "ai-ml": 2, finance: 1 } },
+    },
+  };
+  const weekly = computeWeeklyStats(stats, "2026-12-06");
+  assert.equal(weekly.trackTotal, 6);
+  assert.deepEqual(weekly.byTrack, { "ai-ml": 4, finance: 2 });
+  assert.deepEqual(weekly.trackShares, [
+    { track: "ai-ml", count: 4, pct: 67 },
+    { track: "finance", count: 2, pct: 33 },
+  ]);
+  assert.equal(weekly.regionTotal, 2);
+  assert.equal(weekly.indiaPct, 50);
+
+  const aiOnly = computeWeeklyStats(
+    { days: { "2026-12-05": { picks: 3, notes: 1, by_track: { "ai-ml": 3 } } } },
+    "2026-12-06",
+  );
+  assert.equal(aiOnly.regionTotal, 0);
+  assert.equal(aiOnly.trackTotal, 3);
+  assert.deepEqual(aiOnly.trackShares, [{ track: "ai-ml", count: 3, pct: 100 }]);
+});
+
+test("filterNotes filters by track cleanly", () => {
+  const notes = [
+    { title: "Speculative Decoding", source: "arXiv", track: "ai-ml", region: "", topics: ["ml-systems-efficiency"], body: "Tree draft" },
+    { title: "RBI MPC Hold", source: "Mint", track: "finance", region: "india", topics: ["central-banking-rates"], body: "Repo rate" },
+  ];
+  assert.equal(filterNotes(notes, { track: "all" }).length, 2);
+  assert.equal(filterNotes(notes, { track: "ai-ml" }).length, 1);
+  assert.equal(filterNotes(notes, { track: "ai-ml" })[0].title, "Speculative Decoding");
+  assert.equal(filterNotes(notes, { track: "finance" }).length, 1);
+  assert.equal(filterNotes(notes, { track: "finance" })[0].title, "RBI MPC Hold");
+});
+
+test("M3 wizard has 6 steps, data-driven TRACK_CATALOG, and UTC fallback (T1, T14, T17)", () => {
+  assert.equal(COPY.steps.length, 6);
+  for (let i = 0; i < 6; i += 1) {
+    assert.equal(COPY.steps[i].number, i + 1);
+    assert.equal(COPY.steps[i].total, 6);
+  }
+  assert.equal(COPY.steps[4].id, "step5a");
+  assert.equal(COPY.steps[5].id, "step5b");
+  assert.equal(TRACK_CATALOG["ai-ml"].topics.length, 12);
+  assert.equal(TRACK_CATALOG.finance.topics.length, 13);
+
+  const wizSrc = fs.readFileSync(path.join(ROOT, "js", "ui", "wizard.js"), "utf-8");
+  assert.ok(!wizSrc.includes("Asia/Kolkata"), "wizard.js must use UTC fallback, not Asia/Kolkata (T17)");
+  assert.ok(!/\.innerHTML\b/.test(wizSrc), "wizard.js must never use innerHTML");
+});

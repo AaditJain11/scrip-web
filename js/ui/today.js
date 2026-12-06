@@ -47,6 +47,15 @@ function _safeLink(className, label, rawUrl) {
   return a;
 }
 
+const TRACK_LABELS = Object.freeze({
+  "ai-ml": "AI & ML",
+  finance: "Finance",
+});
+
+function _trackLabel(trackId) {
+  return TRACK_LABELS[trackId] || trackId || "Finance";
+}
+
 function _renderStatCard(statsData, todayKey) {
   const weekly = computeWeeklyStats(statsData, todayKey);
   const topics30 = computeTopicSpread30d(statsData, todayKey);
@@ -69,19 +78,34 @@ function _renderStatCard(statsData, todayKey) {
   }
   card.append(grid);
 
-  card.append(
-    _el(
-      "p",
-      "mono",
-      `Region mix: ${weekly.indiaPct}% India / ${weekly.globalPct}% Global (target 80/20)`,
-    ),
-  );
-  const track = _el("div", "region-bar-track");
-  const fill = _el("div", "region-bar-fill");
-  fill.style.width = `${weekly.indiaPct}%`;
-  const mark = _el("div", "region-target-mark");
-  track.append(fill, mark);
-  card.append(track);
+  if (weekly.trackTotal > 0) {
+    const summaryParts = weekly.trackShares.map((s) => `${s.pct}% ${_trackLabel(s.track)}`);
+    card.append(_el("p", "mono", `Track mix: ${summaryParts.join(" / ")}`));
+    const tBar = _el("div", "track-bar-track");
+    for (const seg of weekly.trackShares) {
+      const sEl = _el("div", `track-bar-seg track-bar-${seg.track}`);
+      sEl.style.width = `${seg.pct}%`;
+      sEl.title = `${_trackLabel(seg.track)}: ${seg.count} (${seg.pct}%)`;
+      tBar.append(sEl);
+    }
+    card.append(tBar);
+  }
+
+  if (weekly.regionTotal > 0) {
+    card.append(
+      _el(
+        "p",
+        "mono",
+        `Finance region mix: ${weekly.indiaPct}% India / ${weekly.globalPct}% Global`,
+      ),
+    );
+    const track = _el("div", "region-bar-track");
+    const fill = _el("div", "region-bar-fill");
+    fill.style.width = `${weekly.indiaPct}%`;
+    const mark = _el("div", "region-target-mark");
+    track.append(fill, mark);
+    card.append(track);
+  }
 
   if (topics30.length > 0) {
     card.append(_el("p", "eyebrow", "TOPICS (LAST 30 DAYS)"));
@@ -247,6 +271,9 @@ export async function renderTodayScreen(container, { onUnauthorized, showToast }
     leftChips.append(
       _el("span", `chip ${pick.role === "deep" ? "chip-role-deep" : ""}`, pick.role.toUpperCase()),
     );
+    if (pick.track) {
+      leftChips.append(_el("span", `chip chip-track-${pick.track}`, _trackLabel(pick.track)));
+    }
     if (pick.expiresOn) {
       leftChips.append(_el("span", "chip", `expires ${formatIstDisplay(pick.expiresOn).slice(0, 6)}`));
     }
@@ -258,8 +285,7 @@ export async function renderTodayScreen(container, { onUnauthorized, showToast }
 
     card.append(_el("h2", "pick-title", pick.title));
 
-    const metaParts = [pick.sourceName, pick.region, pick.kind];
-    if (pick.readingTime) metaParts.push(pick.readingTime);
+    const metaParts = [pick.sourceName, pick.region, pick.kind, pick.readingTime].filter(Boolean);
     card.append(_el("p", "pick-meta-line", metaParts.join(" · ")));
 
     if (pick.topics.length > 0) {

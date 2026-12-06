@@ -1,26 +1,46 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { computeHealthStatus, parseUpdateIssue } from "../js/health.js";
 
-test("computeHealthStatus handles healthy, failed, no-run-yet, and waiting states (Section 9)", () => {
-  const nowLate = new Date("2026-12-05T05:00:00Z"); // 10:30 IST (after 09:30)
+const CONTRACTS_DIR = path.resolve(
+  import.meta.dirname ?? path.dirname(new URL(import.meta.url).pathname),
+  "..",
+  "fixtures",
+  "contracts",
+);
+
+test("computeHealthStatus handles healthy, failed, no-run-yet, and waiting states using real contract samples", () => {
+  const runLog = JSON.parse(
+    fs.readFileSync(path.join(CONTRACTS_DIR, "daily_run_log.json"), "utf-8"),
+  );
+  const errSample = JSON.parse(
+    fs.readFileSync(path.join(CONTRACTS_DIR, "scrip_error_issue.json"), "utf-8"),
+  );
+
+  const nowLate = new Date("2026-12-05T08:00:00Z"); // 13:30 IST (after 09:30)
   const nowEarly = new Date("2026-12-05T02:00:00Z"); // 07:30 IST (before 09:30)
 
-  // Healthy (teal)
+  // Healthy (teal) using real daily_run_log.json (2026-12-05T07:00:00Z = 12:30 IST)
   const healthy = computeHealthStatus({
-    latestRunLog: { date: "2026-12-05", finished_at: "2026-12-05T01:34:00Z" },
+    latestRunLog: runLog,
     openErrorIssue: null,
     now: nowLate,
     timeZone: "Asia/Kolkata",
   });
   assert.equal(healthy.state, "healthy");
   assert.equal(healthy.tone, "teal");
-  assert.equal(healthy.text, "Scrip is running. Last run 07:04 today");
+  assert.equal(healthy.text, "Scrip is running. Last run 12:30 today");
 
-  // Failed (pink) takes precedence over healthy log
+  // Failed (pink) using real scrip_error_issue.json
   const failed = computeHealthStatus({
-    latestRunLog: { date: "2026-12-05", finished_at: "2026-12-05T01:34:00Z" },
-    openErrorIssue: { number: 50, html_url: "https://github.com/example-user/scrip/issues/50" },
+    latestRunLog: runLog,
+    openErrorIssue: {
+      number: 50,
+      title: errSample.title,
+      html_url: "https://github.com/example-user/scrip/issues/50",
+    },
     now: nowLate,
     timeZone: "Asia/Kolkata",
   });
@@ -31,7 +51,7 @@ test("computeHealthStatus handles healthy, failed, no-run-yet, and waiting state
 
   // No run yet today (yellow, after 09:30 local)
   const noRun = computeHealthStatus({
-    latestRunLog: { date: "2026-12-04", finished_at: "2026-12-04T01:34:00Z" },
+    latestRunLog: { ...runLog, date: "2026-12-04" },
     openErrorIssue: null,
     now: nowLate,
     timeZone: "Asia/Kolkata",
@@ -40,7 +60,7 @@ test("computeHealthStatus handles healthy, failed, no-run-yet, and waiting state
   assert.equal(noRun.tone, "yellow");
   assert.equal(noRun.text, "No run yet today");
 
-  // Before 09:30 local -> waiting
+  // Waiting before 09:30 local
   const waiting = computeHealthStatus({
     latestRunLog: null,
     openErrorIssue: null,
@@ -50,25 +70,23 @@ test("computeHealthStatus handles healthy, failed, no-run-yet, and waiting state
   assert.equal(waiting.state, "waiting");
 });
 
-test("parseUpdateIssue extracts version, What's new, and Action needed from contracts/update_issue.json format", () => {
-  const issue = {
+test("parseUpdateIssue parses real fixtures/contracts/update_issue.json (S42)", () => {
+  const sample = JSON.parse(
+    fs.readFileSync(path.join(CONTRACTS_DIR, "update_issue.json"), "utf-8"),
+  );
+  const parsed = parseUpdateIssue({
     number: 40,
-    title: "Scrip v0.9.0 is available",
+    title: sample.title,
+    body: sample.body,
     html_url: "https://github.com/example-user/scrip/issues/40",
-    body:
-      "A new version of Scrip (`v0.9.0`) is available from `AaditJain11/scrip-core`.\n\n" +
-      "```text\n## What's new\n- Improved onboarding diagnostics.\n\n## Action needed\n- None.\n```\n\n" +
-      "Reply `/update` to switch.\n\n" +
-      '<!-- scrip:update {"version":"v0.9.0"} -->\n',
-  };
-  const parsed = parseUpdateIssue(issue);
+  });
   assert.ok(parsed);
   assert.equal(parsed.issueNumber, 40);
   assert.equal(parsed.version, "v0.9.0");
   assert.match(parsed.whatsNew, /Improved onboarding diagnostics/);
   assert.equal(parsed.actionNeeded, "- None.");
 
-  // Rejects issue with invalid/hostile version in hidden block
+  // Rejects hostile version
   assert.equal(
     parseUpdateIssue({ number: 41, body: '<!-- scrip:update {"version":"v1; rm -rf /"} -->' }),
     null,

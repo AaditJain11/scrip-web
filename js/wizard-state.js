@@ -1,4 +1,4 @@
-/** Guided setup wizard state machine, persistence, contract parsing, and Section 8.4 error classifier. */
+/** Guided setup wizard state machine, persistence, contract parsing, v2 payload builder, and Section 8.4 error classifier. */
 
 import { COPY } from "./copy.js";
 import { isValidRepoName, safeHttpsUrl } from "./config.js";
@@ -21,20 +21,105 @@ export const ALL_TOPICS = Object.freeze([
   "business-stories",
 ]);
 
+export const AI_ML_TOPICS = Object.freeze([
+  "llm-foundations",
+  "agents-tool-use",
+  "reinforcement-learning",
+  "representation-learning",
+  "generative-models",
+  "evaluation-benchmarks",
+  "interpretability-safety",
+  "ml-systems-efficiency",
+  "time-series-forecasting",
+  "probabilistic-ml-statistics",
+  "applied-ml-engineering",
+  "optimization-theory",
+]);
+
+export const TRACK_CATALOG = Object.freeze({
+  "ai-ml": Object.freeze({
+    id: "ai-ml",
+    displayName: "AI and Machine Learning",
+    shortLabel: "AI & ML",
+    regionEnabled: false,
+    topics: AI_ML_TOPICS,
+    presets: Object.freeze(["default", "research-only"]),
+    defaultPreset: "default",
+  }),
+  finance: Object.freeze({
+    id: "finance",
+    displayName: "Finance and Markets",
+    shortLabel: "Finance",
+    regionEnabled: true,
+    topics: ALL_TOPICS,
+    presets: Object.freeze(["india", "global", "blank"]),
+    defaultPreset: "india",
+  }),
+});
+
 export const WIZARD_STEPS = Object.freeze([
   "welcome",
   "step1",
   "step2",
   "step3",
   "step4",
-  "step5",
+  "step5a",
+  "step5b",
   "done",
 ]);
 
 const CHECK_BLOCK_RE = /<!--\s*scrip:check\s+(\{[\s\S]*?\})\s*-->/;
+const VALID_MIXES = ["india_heavy", "balanced", "global_heavy"];
+const VALID_LEVELS = ["learning the basics", "curious generalist", "experienced"];
 
 /**
- * Default blank wizard state.
+ * Compute normalized track_mix object from wizard selection ("ai-ml" | "finance" | "both") and aiMlPct (10..90).
+ * @param {"ai-ml" | "finance" | "both"} trackSelection
+ * @param {number} [aiMlPct]
+ * @returns {Record<string, number>}
+ */
+export function computeTrackMix(trackSelection, aiMlPct = 50) {
+  if (trackSelection === "ai-ml") {
+    return { "ai-ml": 1.0 };
+  }
+  if (trackSelection === "finance") {
+    return { finance: 1.0 };
+  }
+  const snapped = Math.min(90, Math.max(10, Math.round(Number(aiMlPct || 50) / 10) * 10));
+  const aiWeight = Number((snapped / 100).toFixed(1));
+  const finWeight = Number(((100 - snapped) / 100).toFixed(1));
+  return { "ai-ml": aiWeight, finance: finWeight };
+}
+
+/**
+ * Estimate weekly picks per active track (default 21 picks/week = 3/day * 7 days).
+ * @param {Record<string, number>} trackMix
+ * @param {number} [picksPerWeek]
+ * @returns {Record<string, number>}
+ */
+export function estimateWeeklyPicks(trackMix, picksPerWeek = 21) {
+  const entries = Object.entries(trackMix || {}).filter(([, w]) => Number(w) > 0);
+  if (entries.length === 0) return {};
+  if (entries.length === 1) {
+    return { [entries[0][0]]: picksPerWeek };
+  }
+  const out = {};
+  let assigned = 0;
+  for (let i = 0; i < entries.length; i += 1) {
+    const [tid, w] = entries[i];
+    if (i === entries.length - 1) {
+      out[tid] = Math.max(1, picksPerWeek - assigned);
+    } else {
+      const count = Math.max(1, Math.round(Number(w) * picksPerWeek));
+      out[tid] = count;
+      assigned += count;
+    }
+  }
+  return out;
+}
+
+/**
+ * Default blank wizard state (6-step multi-track).
  * @returns {object}
  */
 export function createInitialWizardState() {
@@ -45,12 +130,23 @@ export function createInitialWizardState() {
     checkIssueNumber: null,
     checkPassed: false,
     setupIssueNumber: null,
-    preset: "india",
-    topics: [...ALL_TOPICS],
-    regionMix: "india_heavy",
+    trackSelection: "both",
+    aiMlPct: 50,
+    tracks: {
+      "ai-ml": {
+        preset: "default",
+        topics: [...AI_ML_TOPICS],
+        interests: "",
+      },
+      finance: {
+        preset: "india",
+        topics: [...ALL_TOPICS],
+        interests: "",
+        regionMix: "india_heavy",
+      },
+    },
     level: "curious generalist",
-    interests: "",
-    timezone: "Asia/Kolkata",
+    timezone: "UTC",
     extraSources: [],
     tourDismissed: false,
   };
@@ -69,7 +165,17 @@ export function loadWizardState(storage = globalThis.localStorage ?? null) {
     if (!raw) return base;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return base;
-    const merged = { ...base, ...parsed };
+    const merged = {
+      ...base,
+      ...parsed,
+      tracks: {
+        "ai-ml": { ...base.tracks["ai-ml"], ...(parsed.tracks?.["ai-ml"] || {}) },
+        finance: { ...base.tracks.finance, ...(parsed.tracks?.finance || {}) },
+      },
+    };
+    if (merged.step === "step5") {
+      merged.step = "step5a";
+    }
     if (!WIZARD_STEPS.includes(merged.step)) {
       merged.step = "welcome";
     }
@@ -117,17 +223,18 @@ export function deriveWizardStepFromState(saved, repoState = {}) {
   if (repoState.hasPicks) {
     return "done";
   }
+  const normalizedSavedStep = saved?.step === "step5" ? "step5a" : saved?.step;
   if (repoState.signedIn && repoState.repoPrivate) {
-    if (repoState.checkPassed || saved?.checkPassed) {
-      return "step5";
+    if (normalizedSavedStep === "step5b") {
+      return "step5b";
     }
-    if (saved?.step === "step5") {
-      return "step5";
+    if (repoState.checkPassed || saved?.checkPassed || normalizedSavedStep === "step5a") {
+      return "step5a";
     }
     return "step4";
   }
-  if (saved && WIZARD_STEPS.includes(saved.step)) {
-    return saved.step;
+  if (normalizedSavedStep && WIZARD_STEPS.includes(normalizedSavedStep)) {
+    return normalizedSavedStep;
   }
   return "welcome";
 }
@@ -152,56 +259,216 @@ export function parseCheckComment(body) {
   }
 }
 
+function _validateTimezone(tz, errors) {
+  const clean = String(tz || "").trim();
+  if (!clean) {
+    errors.push("Enter a valid timezone.");
+    return "";
+  }
+  try {
+    Intl.DateTimeFormat("en-US", { timeZone: clean });
+    return clean;
+  } catch {
+    errors.push(`Unknown timezone: ${clean}`);
+    return clean;
+  }
+}
+
 /**
- * Validate Step 5 form fields and build the exact setup issue matching contracts/setup_issue.json.
+ * Validate Step 5a/5b fields and build the v2 setup issue matching contracts/setup_issue_dual_track.json.
  * @param {{
- *   preset: string,
- *   topics: string[],
- *   regionMix: string,
- *   interests: string,
+ *   trackMix: Record<string, number>,
+ *   tracks: Record<string, {preset: string, topics: string[], interests?: string, regionMix?: string, region_mix?: string}>,
  *   level: string,
  *   timezone: string,
- *   extraSources?: Array<{url: string, region: string, tier: string}>
+ *   extraSources?: Array<{url: string, track: string, tier: string, region?: string | null}>
  * }} form
  * @returns {{ok: true, issue: {title: string, labels: string[], body: string}, payload: object} | {ok: false, errors: string[]}}
  */
+export function buildSetupIssuePayloadV2(form) {
+  const errors = [];
+  const rawMix = form?.trackMix && typeof form.trackMix === "object" ? form.trackMix : {};
+  const mixKeys = Object.keys(rawMix);
+  const cleanMix = {};
+
+  if (mixKeys.length === 0) {
+    errors.push("Choose at least one track.");
+  } else {
+    let weightSum = 0;
+    for (const tid of mixKeys) {
+      if (!TRACK_CATALOG[tid]) {
+        errors.push(`Unknown track: ${tid}`);
+        continue;
+      }
+      const w = Number(rawMix[tid]);
+      if (!Number.isFinite(w) || w < 0.1 - 1e-6 || w > 1.0 + 1e-6) {
+        errors.push(`Track ${tid} weight must be between 0.1 and 1.0.`);
+        continue;
+      }
+      const tenths = Math.round(w * 10);
+      if (Math.abs(w * 10 - tenths) > 1e-4) {
+        errors.push(`Track ${tid} weight must be a multiple of 0.1.`);
+        continue;
+      }
+      const rounded = Number((tenths / 10).toFixed(1));
+      cleanMix[tid] = rounded;
+      weightSum += rounded;
+    }
+    if (Object.keys(cleanMix).length > 0 && Math.abs(weightSum - 1.0) > 0.001) {
+      errors.push("Track mix weights must sum to 1.0.");
+    }
+  }
+
+  const rawTracks = form?.tracks && typeof form.tracks === "object" ? form.tracks : {};
+  const trackKeys = Object.keys(rawTracks);
+  const activeTrackIds = Object.keys(cleanMix);
+  if (
+    activeTrackIds.length > 0 &&
+    (trackKeys.length !== activeTrackIds.length ||
+      activeTrackIds.some((tid) => !Object.prototype.hasOwnProperty.call(rawTracks, tid)))
+  ) {
+    errors.push("Tracks settings must match the active tracks in track_mix.");
+  }
+
+  const cleanTracks = {};
+  for (const tid of activeTrackIds) {
+    const spec = TRACK_CATALOG[tid];
+    const cfg = rawTracks[tid] || {};
+    if (!spec.presets.includes(cfg.preset)) {
+      errors.push(`Choose a valid preset for ${spec.displayName}.`);
+    }
+    const cleanTopics = Array.isArray(cfg.topics)
+      ? [...new Set(cfg.topics.filter((t) => spec.topics.includes(t)))]
+      : [];
+    if (cleanTopics.length < 3) {
+      errors.push(`Select at least 3 topics for ${spec.displayName}.`);
+    }
+    const cleanInterests = String(cfg.interests || "").trim();
+    if (cleanInterests.length > 200) {
+      errors.push(`Interests for ${spec.displayName} must be 200 characters or fewer.`);
+    }
+
+    const rMix = cfg.region_mix ?? cfg.regionMix;
+    if (spec.regionEnabled) {
+      if (!VALID_MIXES.includes(rMix)) {
+        errors.push(`Choose a region mix for ${spec.displayName}.`);
+      }
+    } else if (rMix !== undefined && rMix !== null && rMix !== "") {
+      errors.push(`Region mix is not supported for ${spec.displayName}.`);
+    }
+
+    const trackObj = {
+      preset: cfg.preset,
+      topics: cleanTopics,
+      interests: cleanInterests,
+    };
+    if (spec.regionEnabled) {
+      trackObj.region_mix = rMix;
+    }
+    cleanTracks[tid] = trackObj;
+  }
+
+  if (!VALID_LEVELS.includes(form?.level)) {
+    errors.push("Choose a reading level.");
+  }
+  const tz = _validateTimezone(form?.timezone, errors);
+
+  const extras = Array.isArray(form?.extraSources) ? form.extraSources : [];
+  if (extras.length > 5) {
+    errors.push("You can add at most 5 extra sources.");
+  }
+  const cleanExtras = [];
+  for (let i = 0; i < extras.length; i += 1) {
+    const row = extras[i] || {};
+    const safeUrl = safeHttpsUrl(row.url);
+    if (!safeUrl) {
+      errors.push(`Extra source ${i + 1} must be a valid https:// URL.`);
+      continue;
+    }
+    const tr = String(row.track || "");
+    if (!activeTrackIds.includes(tr)) {
+      errors.push(`Extra source ${i + 1} must belong to an active track.`);
+      continue;
+    }
+    if (!["core", "trusted", "experimental"].includes(row.tier)) {
+      errors.push(`Extra source ${i + 1} needs a valid tier.`);
+      continue;
+    }
+    const spec = TRACK_CATALOG[tr];
+    if (spec.regionEnabled) {
+      if (!["india", "global"].includes(row.region)) {
+        errors.push(`Extra source ${i + 1} needs a valid region (india or global).`);
+        continue;
+      }
+      cleanExtras.push({ url: safeUrl, track: tr, tier: row.tier, region: row.region });
+    } else {
+      if (row.region !== undefined && row.region !== null && row.region !== "") {
+        errors.push(`Extra source ${i + 1} must not specify a region for ${spec.displayName}.`);
+        continue;
+      }
+      cleanExtras.push({ url: safeUrl, track: tr, tier: row.tier, region: null });
+    }
+  }
+
+  if (errors.length > 0) {
+    return { ok: false, errors };
+  }
+
+  const payload = {
+    v: 2,
+    track_mix: cleanMix,
+    tracks: cleanTracks,
+    level: form.level,
+    timezone: tz,
+    extra_sources: cleanExtras,
+  };
+  const compact = JSON.stringify(payload);
+  return {
+    ok: true,
+    payload,
+    issue: {
+      title: "Scrip setup",
+      labels: ["scrip", "scrip-setup"],
+      body: `Setup submitted from Scrip Web.\n\n<!-- scrip:setup ${compact} -->\n`,
+    },
+  };
+}
+
+/**
+ * Validate setup form fields and build the setup issue.
+ * Accepts both v2 multi-track forms (trackMix + tracks) and legacy v1 finance-only forms.
+ * @param {object} form
+ * @returns {{ok: true, issue: {title: string, labels: string[], body: string}, payload: object} | {ok: false, errors: string[]}}
+ */
 export function buildSetupIssuePayload(form) {
+  if (form && (form.trackMix || form.tracks)) {
+    return buildSetupIssuePayloadV2(form);
+  }
   const errors = [];
   const validPresets = ["india", "global", "blank"];
-  const validMixes = ["india_heavy", "balanced", "global_heavy"];
-  const validLevels = ["learning the basics", "curious generalist", "experienced"];
 
-  if (!validPresets.includes(form.preset)) {
+  if (!validPresets.includes(form?.preset)) {
     errors.push("Choose a starting preset.");
   }
-  const cleanTopics = Array.isArray(form.topics)
+  const cleanTopics = Array.isArray(form?.topics)
     ? [...new Set(form.topics.filter((t) => ALL_TOPICS.includes(t)))]
     : [];
   if (cleanTopics.length < 3) {
     errors.push("Select at least 3 topics.");
   }
-  if (!validMixes.includes(form.regionMix)) {
+  if (!VALID_MIXES.includes(form?.regionMix)) {
     errors.push("Choose a region mix.");
   }
-  if (!validLevels.includes(form.level)) {
+  if (!VALID_LEVELS.includes(form?.level)) {
     errors.push("Choose a reading level.");
   }
-  const cleanInterests = String(form.interests || "").trim();
+  const cleanInterests = String(form?.interests || "").trim();
   if (cleanInterests.length > 200) {
     errors.push("Interests must be 200 characters or fewer.");
   }
-  const tz = String(form.timezone || "").trim();
-  if (!tz) {
-    errors.push("Enter a valid timezone.");
-  } else {
-    try {
-      Intl.DateTimeFormat("en-US", { timeZone: tz });
-    } catch {
-      errors.push(`Unknown timezone: ${tz}`);
-    }
-  }
+  const tz = _validateTimezone(form?.timezone, errors);
 
-  const extras = Array.isArray(form.extraSources) ? form.extraSources : [];
+  const extras = Array.isArray(form?.extraSources) ? form.extraSources : [];
   if (extras.length > 5) {
     errors.push("You can add at most 5 extra sources.");
   }
@@ -245,7 +512,7 @@ export function buildSetupIssuePayload(form) {
     issue: {
       title: "[scrip-setup] Start my Scrip",
       labels: ["scrip", "scrip-setup"],
-      body: `<!-- scrip:setup ${compact} -->\n`,
+      body: `Applying Scrip settings from the guided setup wizard.\n\n<!-- scrip:setup ${compact} -->\n`,
     },
   };
 }

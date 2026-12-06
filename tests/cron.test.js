@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { localTimeToUtcCron } from "../js/cron.js";
+import { localTimeToUtcCron, parseDailyWorkflowCron, utcCronToLocalHHMM } from "../js/cron.js";
 
 test("localTimeToUtcCron converts half-hour offset (Asia/Kolkata) and whole-hour timezones accurately", () => {
   const winter = new Date("2026-12-05T12:00:00Z");
@@ -23,7 +23,19 @@ test("localTimeToUtcCron converts half-hour offset (Asia/Kolkata) and whole-hour
   assert.equal(ny.cron, "0 12 * * *");
   assert.ok(ny.dstNote.includes("daylight saving"));
 
-  // Reject out-of-range times
   assert.throws(() => localTimeToUtcCron(24, 0, "UTC"), RangeError);
   assert.throws(() => localTimeToUtcCron(7, 60, "UTC"), RangeError);
+});
+
+test("S48 parseDailyWorkflowCron and utcCronToLocalHHMM parse standard cron and flag custom schedules", () => {
+  const winter = new Date("2026-12-05T12:00:00Z");
+  const parsed = parseDailyWorkflowCron("on:\n  schedule:\n    - cron: '30 1 * * *'\n");
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.hour, 1);
+  assert.equal(parsed.minute, 30);
+  assert.equal(utcCronToLocalHHMM(1, 30, "Asia/Kolkata", winter), "07:00");
+
+  const custom = parseDailyWorkflowCron('on:\n  schedule:\n    - cron: "0 2 * * 1-5"\n');
+  assert.equal(custom.ok, false);
+  assert.equal(custom.label, "custom schedule");
 });

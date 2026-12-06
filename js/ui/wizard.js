@@ -1,4 +1,4 @@
-/** Guided 5-step Setup Wizard (#start) — PRD Section 8.1–8.5. Zero innerHTML, strict CSP. */
+/** Guided 6-step Multi-Track Setup Wizard (#start) — PRD Section 8, S41–S52, Tracks M3. Zero innerHTML, strict CSP. */
 
 import { ApiError, GitHubApiClient, testConnection } from "../api.js";
 import { getRepo, getToken, isSignedIn, saveCredentials } from "../auth.js";
@@ -13,12 +13,14 @@ import {
   buildRepoSettingsUrl,
   buildSecretsNewUrl,
   buildTemplateGenerateUrl,
-} from "../urls.js";
+} from "../links.js";
 import {
-  ALL_TOPICS,
-  buildSetupIssuePayload,
+  TRACK_CATALOG,
+  buildSetupIssuePayloadV2,
   classifyWizardError,
+  computeTrackMix,
   deriveWizardStepFromState,
+  estimateWeeklyPicks,
   extractOwnerFromRepo,
   loadWizardState,
   parseCheckComment,
@@ -43,6 +45,13 @@ function _extLink(className, label, rawUrl) {
   return a;
 }
 
+function _formatElapsed(ms) {
+  const secs = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(secs / 60);
+  const s = String(secs % 60).padStart(2, "0");
+  return `${m}:${s}`;
+}
+
 function _renderProgress(stepNumber, total, timeLeft) {
   const wrap = _el("div", "wizard-progress");
   const meta = _el("div", "wizard-progress-meta");
@@ -53,8 +62,7 @@ function _renderProgress(stepNumber, total, timeLeft) {
   const dots = _el("div", "wizard-progress-steps");
   dots.setAttribute("aria-hidden", "true");
   for (let i = 1; i <= total; i += 1) {
-    const seg = _el("span", i <= stepNumber ? "wizard-seg is-done" : "wizard-seg");
-    dots.append(seg);
+    dots.append(_el("span", i <= stepNumber ? "wizard-seg is-done" : "wizard-seg"));
   }
   wrap.append(dots);
   return wrap;
@@ -68,8 +76,7 @@ function _renderStuckDrawer(items, advancedUrl) {
     ul.append(_el("li", "", text));
   }
   details.append(ul);
-  const adv = _extLink("wizard-adv-link", COPY.welcome.advancedLink, advancedUrl);
-  details.append(adv);
+  details.append(_extLink("wizard-adv-link", COPY.welcome.advancedLink, advancedUrl));
   return details;
 }
 
@@ -89,9 +96,7 @@ function _renderErrorCard(errInfo, { onRetry, extraLink = null } = {}) {
   box.append(_el("p", "wizard-error-msg", errInfo.message));
   box.append(_el("p", "wizard-error-fix", `Fix: ${errInfo.fix}`));
   const row = _el("div", "btn-row");
-  if (extraLink) {
-    row.append(extraLink);
-  }
+  if (extraLink) row.append(extraLink);
   if (onRetry) {
     const retryBtn = _el("button", "btn btn-primary", "Try again");
     retryBtn.type = "button";
@@ -109,11 +114,68 @@ function _detectBrowserTimezone() {
   } catch {
     // Fallback below
   }
-  return "Asia/Kolkata";
+  return "UTC";
 }
 
 function _sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * S46 polling loop: shows elapsed time and pauses with a visible Resume button
+ * if the tab stays hidden for more than 2 minutes.
+ */
+async function _pollWithVisibility({
+  intervalMs,
+  maxMs,
+  isStillActive,
+  statusSlot,
+  labelFn,
+  checkFn,
+}) {
+  const startedAt = Date.now();
+  let hiddenSince = null;
+
+  while (Date.now() - startedAt < maxMs && isStillActive()) {
+    const elapsed = _formatElapsed(Date.now() - startedAt);
+    const statusP = _el("p", "mono", `${labelFn()} (Elapsed: ${elapsed})`);
+    statusP.setAttribute("aria-live", "polite");
+    statusSlot.replaceChildren(statusP);
+
+    if (globalThis.document?.hidden) {
+      if (hiddenSince === null) hiddenSince = Date.now();
+      if (Date.now() - hiddenSince > 120_000) {
+        await new Promise((resolve) => {
+          const box = _el("div", "card card-yellow");
+          box.append(_el("p", "", "Polling paused while this tab was in the background."));
+          const resumeBtn = _el("button", "btn btn-primary", "Resume");
+          resumeBtn.type = "button";
+          resumeBtn.addEventListener("click", () => {
+            hiddenSince = null;
+            resolve();
+          });
+          box.append(resumeBtn);
+          statusSlot.replaceChildren(box);
+        });
+        if (!isStillActive()) return { paused: true, value: null };
+      }
+    } else {
+      hiddenSince = null;
+    }
+
+    await _sleep(intervalMs);
+    if (!isStillActive()) return { paused: true, value: null };
+
+    try {
+      const result = await checkFn();
+      if (result !== null && result !== undefined) {
+        return { paused: false, value: result };
+      }
+    } catch {
+      // Retry on transient error
+    }
+  }
+  return { paused: false, value: null };
 }
 
 /**
@@ -127,15 +189,11 @@ function _sleep(ms) {
  */
 export function renderWizardScreen(container, { onComplete, onSignInRoute, showToast }) {
   let state = loadWizardState();
-  if (!state.timezone) {
-    state.timezone = _detectBrowserTimezone();
-  }
+  if (!state.timezone) state.timezone = _detectBrowserTimezone();
   if (isSignedIn() && !state.repo) {
     state.repo = getRepo();
     state.username = extractOwnerFromRepo(state.repo);
   }
-
-  // Re-derive initial step from persisted state if already signed in
   if (state.step === "welcome" && isSignedIn() && state.repo) {
     state.step = deriveWizardStepFromState(state, {
       signedIn: true,
@@ -186,9 +244,7 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
     card.append(_el("p", "wizard-lead", spec.intro));
 
     const ol = _el("ol", "wizard-steps-list");
-    for (const item of spec.instructions) {
-      ol.append(_el("li", "", item));
-    }
+    for (const item of spec.instructions) ol.append(_el("li", "", item));
     card.append(ol);
 
     const openRow = _el("div", "btn-row");
@@ -207,7 +263,11 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
     fieldWrap.append(label, input);
     card.append(fieldWrap);
 
+    // S51: honest limit that Step 1 cannot verify the repo yet
+    card.append(_el("p", "mono wizard-note", spec.honestLimit));
+
     const errSlot = _el("div", "wizard-error-slot");
+    errSlot.setAttribute("aria-live", "polite");
     card.append(errSlot);
 
     const nav = _el("div", "btn-row wizard-nav-row");
@@ -228,11 +288,7 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
         );
         return;
       }
-      setState({
-        repo: val,
-        username: extractOwnerFromRepo(val),
-        step: "step2",
-      });
+      setState({ repo: val, username: extractOwnerFromRepo(val), step: "step2" });
     });
     nav.append(backBtn, nextBtn);
     card.append(nav);
@@ -267,7 +323,6 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
       actions.append(_extLink("btn", `3. ${spec.actions.openSecretsBtn}`, secretsUrl));
     }
     card.append(actions);
-
     card.append(_el("p", "mono wizard-note", spec.honestLimit));
 
     const nav = _el("div", "btn-row wizard-nav-row");
@@ -292,9 +347,7 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
     card.append(_el("p", "wizard-lead", spec.intro));
 
     const ol = _el("ol", "wizard-steps-list");
-    for (const item of spec.instructions) {
-      ol.append(_el("li", "", item));
-    }
+    for (const item of spec.instructions) ol.append(_el("li", "", item));
     card.append(ol);
 
     const createRow = _el("div", "btn-row");
@@ -316,6 +369,7 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
     card.append(fieldWrap);
 
     const checkListSlot = _el("div", "wizard-checks-slot");
+    checkListSlot.setAttribute("aria-live", "polite");
     card.append(checkListSlot);
 
     async function runLiveChecks() {
@@ -333,9 +387,7 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
         body.append(_el("p", "", chk.detail));
         li.append(body);
         ul.append(li);
-        if (!chk.ok && !blockingErrCode && chk.code) {
-          blockingErrCode = chk.code;
-        }
+        if (!chk.ok && !blockingErrCode && chk.code) blockingErrCode = chk.code;
       }
       checkListSlot.replaceChildren(ul);
 
@@ -380,6 +432,7 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
     card.append(_el("p", "wizard-lead", spec.intro));
 
     const statusSlot = _el("div", "wizard-checks-slot");
+    statusSlot.setAttribute("aria-live", "polite");
     card.append(statusSlot);
 
     const nav = _el("div", "btn-row wizard-nav-row");
@@ -398,7 +451,7 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
     nextBtn.disabled = !state.checkPassed;
     nextBtn.addEventListener("click", () => {
       activePollId += 1;
-      setState({ step: "step5" });
+      setState({ step: "step5a" });
     });
 
     async function triggerSelfCheck() {
@@ -410,9 +463,10 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
       const client = new GitHubApiClient({ token: getToken(), repo: state.repo });
       let issueNum = null;
       try {
+        // S43: exact check issue title & label
         const created = await client.createIssue({
-          title: "[scrip-check] Guided setup check",
-          body: "Automated check started by Scrip Web guided setup.",
+          title: "[scrip-check] Setup check",
+          body: "Automated check started by Scrip Web.",
           labels: ["scrip-check"],
         });
         issueNum = created.number;
@@ -431,31 +485,28 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
         return;
       }
 
-      statusSlot.replaceChildren(_el("p", "mono", spec.polling));
-      const deadline = Date.now() + 180_000; // 3 minutes, polling every 4 seconds
-      let parsedResult = null;
-      while (Date.now() < deadline && myPoll === activePollId) {
-        await _sleep(4000);
-        if (myPoll !== activePollId) return;
-        try {
+      // S46: poll every 4 seconds for up to 180 seconds
+      const pollRes = await _pollWithVisibility({
+        intervalMs: 4000,
+        maxMs: 180_000,
+        isStillActive: () => myPoll === activePollId,
+        statusSlot,
+        labelFn: () => spec.polling,
+        checkFn: async () => {
           const comments = await client.fetchIssueComments(issueNum);
           for (let i = comments.length - 1; i >= 0; i -= 1) {
             const parsed = parseCheckComment(comments[i]?.body || "");
-            if (parsed) {
-              parsedResult = parsed;
-              break;
-            }
+            if (parsed) return parsed;
           }
-          if (parsedResult) break;
-        } catch {
-          // Keep polling on transient error
-        }
-      }
+          return null;
+        },
+      });
 
-      if (myPoll !== activePollId) return;
+      if (pollRes.paused || myPoll !== activePollId) return;
       runBtn.disabled = false;
       runBtn.textContent = spec.retryBtn;
 
+      const parsedResult = pollRes.value;
       if (!parsedResult) {
         const actionsLink = _extLink("btn", "Open Actions tab", buildActionsUrl(state.repo));
         statusSlot.replaceChildren(
@@ -497,59 +548,214 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
     root.append(card);
   }
 
-  function renderStep5(root) {
+  function renderStep5a(root) {
     const spec = COPY.steps[4];
     const card = _el("section", "card wizard-card");
     card.append(_renderProgress(spec.number, spec.total, spec.timeLeft));
     card.append(_el("h1", "wizard-title", spec.title));
     card.append(_el("p", "wizard-lead", spec.intro));
 
-    // Preset cards
-    card.append(_el("p", "eyebrow", "STARTING PRESET"));
-    const presetRow = _el("div", "wizard-preset-grid");
-    for (const pr of spec.presets) {
-      const btn = _el("button", state.preset === pr.id ? "preset-card is-selected" : "preset-card");
+    const trackGrid = _el("div", "wizard-track-grid");
+    for (const tc of spec.trackCards) {
+      const selected = state.trackSelection === tc.id;
+      const btn = _el("button", selected ? "preset-card is-selected" : "preset-card");
       btn.type = "button";
-      btn.append(_el("strong", "", pr.title));
-      btn.append(_el("span", "preset-desc", pr.desc));
-      btn.addEventListener("click", () => setState({ preset: pr.id, regionMix: pr.defaultMix }));
-      presetRow.append(btn);
+      btn.setAttribute("aria-pressed", selected ? "true" : "false");
+      btn.append(_el("strong", "", tc.title));
+      btn.append(_el("span", "preset-desc", tc.desc));
+      btn.addEventListener("click", () => setState({ trackSelection: tc.id }));
+      trackGrid.append(btn);
     }
-    card.append(presetRow);
+    card.append(trackGrid);
 
-    // 13 Topic chips
-    card.append(_el("p", "eyebrow", `TOPICS (${state.topics.length} SELECTED, MIN 3)`));
-    const chipsWrap = _el("div", "wizard-topics-grid");
-    for (const topic of ALL_TOPICS) {
-      const active = state.topics.includes(topic);
-      const chip = _el("button", active ? "topic-toggle is-active" : "topic-toggle", topic);
-      chip.type = "button";
-      chip.setAttribute("aria-pressed", active ? "true" : "false");
-      chip.addEventListener("click", () => {
-        const next = active ? state.topics.filter((t) => t !== topic) : [...state.topics, topic];
-        setState({ topics: next });
+    if (state.trackSelection === "both") {
+      const splitBox = _el("div", "wizard-split-box");
+      splitBox.append(_el("p", "eyebrow", spec.splitHeading.toUpperCase()));
+
+      const presetRow = _el("div", "wizard-split-presets");
+      for (const sp of spec.splitPresets) {
+        const active = Number(state.aiMlPct) === sp.aiMlPct;
+        const pBtn = _el("button", active ? "btn btn-yellow" : "btn", sp.label);
+        pBtn.type = "button";
+        pBtn.setAttribute("aria-pressed", active ? "true" : "false");
+        pBtn.addEventListener("click", () => setState({ aiMlPct: sp.aiMlPct }));
+        presetRow.append(pBtn);
+      }
+      splitBox.append(presetRow);
+
+      const sliderLabel = _el("label", "field-label", "Adjust split (10% steps)");
+      sliderLabel.setAttribute("for", "wiz-split-slider");
+      const slider = _el("input", "wizard-slider");
+      slider.id = "wiz-split-slider";
+      slider.type = "range";
+      slider.min = "10";
+      slider.max = "90";
+      slider.step = "10";
+      slider.value = String(state.aiMlPct || 50);
+
+      const readout = _el("p", "mono wizard-split-readout", "");
+      function _updateReadout(pct) {
+        const mix = computeTrackMix("both", pct);
+        const est = estimateWeeklyPicks(mix, 21);
+        const finPct = 100 - pct;
+        readout.textContent = `${pct}% AI & ML / ${finPct}% Finance — about ${est["ai-ml"]} AI & ML and ${est.finance} Finance picks per week`;
+      }
+      _updateReadout(Number(state.aiMlPct || 50));
+
+      slider.addEventListener("input", () => {
+        const val = Number(slider.value);
+        state = { ...state, aiMlPct: val };
+        saveWizardState(state);
+        _updateReadout(val);
       });
-      chipsWrap.append(chip);
-    }
-    card.append(chipsWrap);
+      slider.addEventListener("change", () => setState({ aiMlPct: Number(slider.value) }));
 
-    // Region mix
-    const mixWrap = _el("div", "field-group");
-    const mixLabel = _el("label", "field-label", "Region mix");
-    mixLabel.setAttribute("for", "wiz-mix");
-    const mixSel = _el("select", "text-input");
-    mixSel.id = "wiz-mix";
-    for (const opt of spec.regionMixOptions) {
-      const o = _el("option", "", opt.label);
-      o.value = opt.id;
-      o.selected = state.regionMix === opt.id;
-      mixSel.append(o);
+      splitBox.append(sliderLabel, slider, readout);
+      card.append(splitBox);
+    } else {
+      const activeSpec = TRACK_CATALOG[state.trackSelection] || TRACK_CATALOG.finance;
+      card.append(
+        _el(
+          "p",
+          "mono wizard-note",
+          `100% ${activeSpec.displayName} — about 21 picks per week.`,
+        ),
+      );
     }
-    mixSel.addEventListener("change", () => setState({ regionMix: mixSel.value }));
-    mixWrap.append(mixLabel, mixSel);
-    card.append(mixWrap);
 
-    // Level
+    const nav = _el("div", "btn-row wizard-nav-row");
+    const backBtn = _el("button", "btn", "Back");
+    backBtn.type = "button";
+    backBtn.addEventListener("click", () => setState({ step: "step4" }));
+
+    const nextBtn = _el("button", "btn btn-primary", spec.nextBtn);
+    nextBtn.type = "button";
+    nextBtn.addEventListener("click", () => setState({ step: "step5b" }));
+    nav.append(backBtn, nextBtn);
+    card.append(nav);
+    card.append(_renderStuckDrawer(spec.stuck, TEMPLATE_README_URL));
+    root.append(card);
+  }
+
+  function renderStep5b(root) {
+    const spec = COPY.steps[5];
+    const card = _el("section", "card wizard-card");
+    card.append(_renderProgress(spec.number, spec.total, spec.timeLeft));
+    card.append(_el("h1", "wizard-title", spec.title));
+    card.append(_el("p", "wizard-lead", spec.intro));
+
+    const trackMix = computeTrackMix(state.trackSelection, state.aiMlPct);
+    const activeTrackIds = Object.keys(trackMix);
+
+    function updateTrackField(tid, patch) {
+      const nextTracks = {
+        ...state.tracks,
+        [tid]: { ...state.tracks[tid], ...patch },
+      };
+      setState({ tracks: nextTracks });
+    }
+
+    const interestInputs = {};
+    for (const tid of activeTrackIds) {
+      const cat = TRACK_CATALOG[tid];
+      const tState = state.tracks[tid] || {
+        preset: cat.defaultPreset,
+        topics: [...cat.topics],
+        interests: "",
+        ...(cat.regionEnabled ? { regionMix: "india_heavy" } : {}),
+      };
+
+      const sec = _el("div", "wizard-track-section");
+      sec.append(_el("h2", "wizard-track-section-title", cat.displayName));
+
+      // Presets for this track
+      sec.append(_el("p", "eyebrow", "STARTING PRESET"));
+      const presetRow = _el("div", "wizard-preset-grid");
+      for (const pr of spec.trackPresets[tid] || []) {
+        const selected = tState.preset === pr.id;
+        const btn = _el("button", selected ? "preset-card is-selected" : "preset-card");
+        btn.type = "button";
+        btn.setAttribute("aria-pressed", selected ? "true" : "false");
+        btn.append(_el("strong", "", pr.title));
+        btn.append(_el("span", "preset-desc", pr.desc));
+        btn.addEventListener("click", () => {
+          const patch = { preset: pr.id };
+          if (cat.regionEnabled && pr.defaultMix) patch.regionMix = pr.defaultMix;
+          updateTrackField(tid, patch);
+        });
+        presetRow.append(btn);
+      }
+      sec.append(presetRow);
+
+      // Topic chips for this track
+      const selectedTopics = Array.isArray(tState.topics) ? tState.topics : [];
+      sec.append(_el("p", "eyebrow", `TOPICS (${selectedTopics.length} SELECTED, MIN 3)`));
+      const chipsWrap = _el("div", "wizard-topics-grid");
+      for (const topic of cat.topics) {
+        const active = selectedTopics.includes(topic);
+        const chip = _el("button", active ? "topic-toggle is-active" : "topic-toggle", topic);
+        chip.type = "button";
+        chip.setAttribute("aria-pressed", active ? "true" : "false");
+        chip.addEventListener("click", () => {
+          const next = active
+            ? selectedTopics.filter((t) => t !== topic)
+            : [...selectedTopics, topic];
+          updateTrackField(tid, { topics: next });
+        });
+        chipsWrap.append(chip);
+      }
+      sec.append(chipsWrap);
+
+      // Region mix ONLY for tracks with regionEnabled (finance)
+      if (cat.regionEnabled) {
+        const mixWrap = _el("div", "field-group");
+        const mixLabel = _el("label", "field-label", "Region mix");
+        mixLabel.setAttribute("for", `wiz-mix-${tid}`);
+        const mixSel = _el("select", "text-input");
+        mixSel.id = `wiz-mix-${tid}`;
+        for (const opt of spec.regionMixOptions) {
+          const o = _el("option", "", opt.label);
+          o.value = opt.id;
+          o.selected = (tState.regionMix || "india_heavy") === opt.id;
+          mixSel.append(o);
+        }
+        mixSel.addEventListener("change", () => updateTrackField(tid, { regionMix: mixSel.value }));
+        mixWrap.append(mixLabel, mixSel);
+        sec.append(mixWrap);
+      }
+
+      // Per-track interests with live 200-char counter
+      const intWrap = _el("div", "field-group");
+      const intTop = _el("div", "field-label-row");
+      const intLabel = _el("label", "field-label", `${cat.shortLabel} interests (optional)`);
+      intLabel.setAttribute("for", `wiz-interests-${tid}`);
+      const intCounter = _el("span", "mono", `${(tState.interests || "").length} / 200`);
+      intTop.append(intLabel, intCounter);
+      const intInput = _el("input", "text-input");
+      intInput.id = `wiz-interests-${tid}`;
+      intInput.type = "text";
+      intInput.maxLength = 200;
+      intInput.placeholder = spec.interestsPlaceholders[tid] || "";
+      intInput.value = tState.interests || "";
+      intInput.addEventListener("input", () => {
+        intCounter.textContent = `${intInput.value.length} / 200`;
+        state = {
+          ...state,
+          tracks: {
+            ...state.tracks,
+            [tid]: { ...state.tracks[tid], interests: intInput.value },
+          },
+        };
+        saveWizardState(state);
+      });
+      interestInputs[tid] = intInput;
+      intWrap.append(intTop, intInput);
+      sec.append(intWrap);
+
+      card.append(sec);
+    }
+
+    // Reading level
     const lvlWrap = _el("div", "field-group");
     const lvlLabel = _el("label", "field-label", "Reading level");
     lvlLabel.setAttribute("for", "wiz-level");
@@ -564,23 +770,6 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
     lvlSel.addEventListener("change", () => setState({ level: lvlSel.value }));
     lvlWrap.append(lvlLabel, lvlSel);
     card.append(lvlWrap);
-
-    // Interests (<= 200 chars)
-    const intWrap = _el("div", "field-group");
-    const intLabel = _el("label", "field-label", "Interests (optional, max 200 chars)");
-    intLabel.setAttribute("for", "wiz-interests");
-    const intInput = _el("input", "text-input");
-    intInput.id = "wiz-interests";
-    intInput.type = "text";
-    intInput.maxLength = 200;
-    intInput.placeholder = spec.interestsPlaceholder;
-    intInput.value = state.interests || "";
-    intInput.addEventListener("input", () => {
-      state = { ...state, interests: intInput.value };
-      saveWizardState(state);
-    });
-    intWrap.append(intLabel, intInput);
-    card.append(intWrap);
 
     // Timezone
     const tzWrap = _el("div", "field-group");
@@ -597,7 +786,109 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
     tzWrap.append(tzLabel, tzInput);
     card.append(tzWrap);
 
+    // Optional extra sources (up to 5) with active track selector & conditional region
+    const extrasWrap = _el("div", "field-group");
+    const extras = Array.isArray(state.extraSources) ? state.extraSources : [];
+    extrasWrap.append(_el("p", "eyebrow", `EXTRA SOURCES (${extras.length} / 5 OPTIONAL)`));
+    const extrasList = _el("div", "wizard-extras-list");
+    extras.forEach((row, idx) => {
+      const rowTrack = activeTrackIds.includes(row.track) ? row.track : activeTrackIds[0];
+      row.track = rowTrack;
+      const trackSpec = TRACK_CATALOG[rowTrack];
+      if (!trackSpec.regionEnabled) row.region = null;
+      else if (!["india", "global"].includes(row.region)) row.region = "global";
+
+      const line = _el("div", "wizard-extra-row-v2");
+      const uIn = _el("input", "text-input");
+      uIn.type = "url";
+      uIn.placeholder = "https://example.com/feed";
+      uIn.value = row.url || "";
+      uIn.setAttribute("aria-label", `Extra source ${idx + 1} URL`);
+      uIn.addEventListener("input", () => {
+        extras[idx].url = uIn.value;
+        saveWizardState({ ...state, extraSources: extras });
+      });
+
+      const trSel = _el("select", "text-input");
+      trSel.setAttribute("aria-label", `Extra source ${idx + 1} track`);
+      for (const tid of activeTrackIds) {
+        const o = _el("option", "", TRACK_CATALOG[tid].shortLabel);
+        o.value = tid;
+        o.selected = rowTrack === tid;
+        trSel.append(o);
+      }
+      trSel.addEventListener("change", () => {
+        extras[idx].track = trSel.value;
+        extras[idx].region = TRACK_CATALOG[trSel.value].regionEnabled ? "global" : null;
+        setState({ extraSources: [...extras] });
+      });
+
+      const tSel = _el("select", "text-input");
+      tSel.setAttribute("aria-label", `Extra source ${idx + 1} tier`);
+      for (const tv of ["core", "trusted", "experimental"]) {
+        const o = _el("option", "", tv);
+        o.value = tv;
+        o.selected = (row.tier || "trusted") === tv;
+        tSel.append(o);
+      }
+      tSel.addEventListener("change", () => {
+        extras[idx].tier = tSel.value;
+        saveWizardState({ ...state, extraSources: extras });
+      });
+
+      const rSel = _el("select", "text-input");
+      rSel.setAttribute("aria-label", `Extra source ${idx + 1} region`);
+      if (trackSpec.regionEnabled) {
+        for (const rv of ["india", "global"]) {
+          const o = _el("option", "", rv);
+          o.value = rv;
+          o.selected = row.region === rv;
+          rSel.append(o);
+        }
+        rSel.addEventListener("change", () => {
+          extras[idx].region = rSel.value;
+          saveWizardState({ ...state, extraSources: extras });
+        });
+      } else {
+        const o = _el("option", "", "no region");
+        o.value = "";
+        rSel.append(o);
+        rSel.disabled = true;
+      }
+
+      const rmBtn = _el("button", "btn", "Remove");
+      rmBtn.type = "button";
+      rmBtn.addEventListener("click", () => {
+        setState({ extraSources: extras.filter((_, i) => i !== idx) });
+      });
+      line.append(uIn, trSel, tSel, rSel, rmBtn);
+      extrasList.append(line);
+    });
+    extrasWrap.append(extrasList);
+
+    if (extras.length < 5) {
+      const addSrcBtn = _el("button", "btn", "+ Add a source");
+      addSrcBtn.type = "button";
+      addSrcBtn.addEventListener("click", () => {
+        const defaultTrack = activeTrackIds[0];
+        setState({
+          extraSources: [
+            ...extras,
+            {
+              url: "",
+              track: defaultTrack,
+              tier: "trusted",
+              region: TRACK_CATALOG[defaultTrack].regionEnabled ? "global" : null,
+            },
+          ],
+        });
+      });
+      extrasWrap.append(addSrcBtn);
+    }
+    card.append(extrasWrap);
+
     const statusSlot = _el("div", "wizard-checks-slot");
+    statusSlot.setAttribute("aria-live", "polite");
     card.append(statusSlot);
 
     const nav = _el("div", "btn-row wizard-nav-row");
@@ -605,20 +896,43 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
     backBtn.type = "button";
     backBtn.addEventListener("click", () => {
       activePollId += 1;
-      setState({ step: "step4" });
+      setState({ step: "step5a" });
     });
 
     const startBtn = _el("button", "btn btn-primary", spec.startBtn);
     startBtn.type = "button";
-    startBtn.addEventListener("click", async () => {
-      const built = buildSetupIssuePayload({
-        preset: state.preset,
-        topics: state.topics,
-        regionMix: state.regionMix,
-        interests: intInput.value,
+
+    async function runOnboarding() {
+      const activeTracksPayload = {};
+      for (const tid of activeTrackIds) {
+        const tState = state.tracks[tid] || {};
+        const cat = TRACK_CATALOG[tid];
+        const entry = {
+          preset: tState.preset || cat.defaultPreset,
+          topics: tState.topics || [],
+          interests: interestInputs[tid] ? interestInputs[tid].value : tState.interests || "",
+        };
+        if (cat.regionEnabled) {
+          entry.regionMix = tState.regionMix || "india_heavy";
+        }
+        activeTracksPayload[tid] = entry;
+      }
+
+      const built = buildSetupIssuePayloadV2({
+        trackMix,
+        tracks: activeTracksPayload,
         level: state.level,
         timezone: tzInput.value,
-        extraSources: state.extraSources || [],
+        extraSources: (state.extraSources || [])
+          .filter((r) => (r.url || "").trim() !== "")
+          .map((r) => ({
+            url: r.url,
+            track: activeTrackIds.includes(r.track) ? r.track : activeTrackIds[0],
+            tier: r.tier || "trusted",
+            region: TRACK_CATALOG[activeTrackIds.includes(r.track) ? r.track : activeTrackIds[0]].regionEnabled
+              ? r.region || "global"
+              : null,
+          })),
       });
       if (!built.ok) {
         statusSlot.replaceChildren(
@@ -644,54 +958,94 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
         startBtn.disabled = false;
         statusSlot.replaceChildren(
           _renderErrorCard(
-            classifyWizardError(err instanceof ApiError && err.status === 403 ? "token_cannot_write_issues" : "offline"),
+            classifyWizardError(
+              err instanceof ApiError && err.status === 403
+                ? "token_cannot_write_issues"
+                : "offline",
+            ),
+            { onRetry: runOnboarding },
           ),
         );
         return;
       }
 
-      statusSlot.replaceChildren(_el("p", "mono", `${spec.progressFetching}...`));
-      const deadline = Date.now() + 300_000; // 5 minutes
-      while (Date.now() < deadline && myPoll === activePollId) {
-        await _sleep(5000);
-        if (myPoll !== activePollId) return;
-        try {
-          const [issue, picks] = await Promise.all([
-            client.fetchIssue(setupNum),
-            client.fetchOpenIssuesByLabel("pick"),
-          ]);
-          const labels = (issue?.labels || []).map((l) => (typeof l === "string" ? l : l?.name));
-          if (labels.includes("scrip-setup-failed")) {
-            startBtn.disabled = false;
-            const comments = await client.fetchIssueComments(setupNum);
-            const lastBody = comments[comments.length - 1]?.body || "Setup failed.";
-            statusSlot.replaceChildren(
-              _renderErrorCard({
-                message: lastBody,
-                fix: "Fix the issues listed above and try again.",
-              }),
-            );
-            return;
+      // S46: Poll setup issue every 5s up to 480s
+      let stageLabel = spec.progressApplying;
+      const setupPoll = await _pollWithVisibility({
+        intervalMs: 5000,
+        maxMs: 480_000,
+        isStillActive: () => myPoll === activePollId,
+        statusSlot,
+        labelFn: () => stageLabel,
+        checkFn: async () => {
+          const issue = await client.fetchIssue(setupNum);
+          stageLabel = spec.progressFetching;
+          if (issue?.state === "closed") {
+            return issue;
           }
-          if (picks.length > 0 || issue?.state === "closed") {
-            globalThis.localStorage?.setItem("scrip.tourPending", "1");
-            setState({ step: "done" });
-            onComplete();
-            return;
-          }
-        } catch {
-          // Continue polling
-        }
+          return null;
+        },
+      });
+
+      if (setupPoll.paused || myPoll !== activePollId) return;
+      const closedIssue = setupPoll.value;
+      if (!closedIssue) {
+        startBtn.disabled = false;
+        statusSlot.replaceChildren(
+          _renderErrorCard(classifyWizardError("timed_out"), {
+            onRetry: runOnboarding,
+            extraLink: _extLink("btn", "Open Actions tab", buildActionsUrl(state.repo)),
+          }),
+        );
+        return;
       }
 
-      if (myPoll !== activePollId) return;
-      startBtn.disabled = false;
-      const actionsLink = _extLink("btn", "Open Actions tab", buildActionsUrl(state.repo));
-      statusSlot.replaceChildren(
-        _renderErrorCard(classifyWizardError("timed_out"), { extraLink: actionsLink }),
-      );
-    });
+      const labels = (closedIssue.labels || []).map((l) => (typeof l === "string" ? l : l?.name));
+      if (labels.includes("scrip-setup-failed")) {
+        startBtn.disabled = false;
+        const comments = await client.fetchIssueComments(setupNum).catch(() => []);
+        const rawErr = String(comments[comments.length - 1]?.body || "Setup failed.").slice(0, 2000);
+        statusSlot.replaceChildren(
+          _renderErrorCard(
+            {
+              message: rawErr,
+              fix: "Fix the issues listed above — nothing was changed in your repo — then try again.",
+            },
+            { onRetry: runOnboarding },
+          ),
+        );
+        return;
+      }
 
+      const pickPoll = await _pollWithVisibility({
+        intervalMs: 5000,
+        maxMs: 360_000,
+        isStillActive: () => myPoll === activePollId,
+        statusSlot,
+        labelFn: () => spec.progressFetching,
+        checkFn: async () => {
+          const picks = await client.fetchOpenIssuesByLabel("pick");
+          return picks.length > 0 ? picks : null;
+        },
+      });
+
+      if (pickPoll.paused || myPoll !== activePollId) return;
+      if (!pickPoll.value) {
+        startBtn.disabled = false;
+        statusSlot.replaceChildren(
+          _renderErrorCard(classifyWizardError("timed_out"), {
+            extraLink: _extLink("btn", "Open Actions tab", buildActionsUrl(state.repo)),
+          }),
+        );
+        return;
+      }
+
+      globalThis.localStorage?.setItem("scrip.tourPending", "1");
+      setState({ step: "done" });
+      onComplete();
+    }
+
+    startBtn.addEventListener("click", runOnboarding);
     nav.append(backBtn, startBtn);
     card.append(nav);
     card.append(_renderStuckDrawer(spec.stuck, TEMPLATE_README_URL));
@@ -706,7 +1060,8 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
     else if (state.step === "step2") renderStep2(wrap);
     else if (state.step === "step3") renderStep3(wrap);
     else if (state.step === "step4") renderStep4(wrap);
-    else renderStep5(wrap);
+    else if (state.step === "step5a" || state.step === "step5") renderStep5a(wrap);
+    else renderStep5b(wrap);
     container.append(wrap);
   }
 

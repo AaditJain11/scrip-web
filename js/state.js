@@ -49,6 +49,29 @@ export function derivePickStatus(issue, notedIssueNumbers = new Set()) {
  * @param {Record<string, any>} issue
  * @param {Set<number>} notedIssueNumbers
  */
+const TRACK_HEADER_RE = /^\*\*Track:\*\*\s*([^·\n]+)/m;
+
+function _extractPickTrack(issue, meta, body) {
+  if (typeof meta?.track === "string" && meta.track.trim()) {
+    return meta.track.trim().toLowerCase();
+  }
+  const labels = Array.isArray(issue?.labels)
+    ? issue.labels.map((l) => (typeof l === "string" ? l : String(l?.name || "")).toLowerCase())
+    : [];
+  for (const lbl of labels) {
+    if (lbl.startsWith("track:") && lbl.length > 6) {
+      return lbl.slice(6);
+    }
+  }
+  const m = TRACK_HEADER_RE.exec(String(body || ""));
+  if (m) {
+    const label = m[1].trim().toLowerCase();
+    if (label.includes("ai") || label.includes("machine learning")) return "ai-ml";
+    if (label.includes("finance")) return "finance";
+  }
+  return "finance";
+}
+
 export function normalizePickIssue(issue, notedIssueNumbers = new Set()) {
   const issueUrl = safeHttpsUrl(issue?.html_url);
   const parsed = parsePickMeta(issue?.body);
@@ -79,7 +102,8 @@ export function normalizePickIssue(issue, notedIssueNumbers = new Set()) {
     sourceId: String(m.source_id || ""),
     sourceName: String(m.source_name || m.source_id || "Unknown"),
     kind: String(m.kind || "analysis").toLowerCase(),
-    region: String(m.region || "india").toLowerCase(),
+    track: _extractPickTrack(issue, m, body),
+    region: m.region ? String(m.region).toLowerCase() : null,
     tier: String(m.tier || "trusted").toLowerCase(),
     access: String(m.access || "free").toLowerCase(),
     topics: Array.isArray(m.topics) ? m.topics.map(String) : [],

@@ -58,6 +58,7 @@ export async function renderNotesScreen(container, { onUnauthorized, showToast }
 
   const loadedNotes = [];
   let nextOffset = 0;
+  let trackFilter = "all";
   let regionFilter = "all";
   let topicFilter = "all";
   let searchText = "";
@@ -92,6 +93,7 @@ export async function renderNotesScreen(container, { onUnauthorized, showToast }
         title: String(meta.title || entry.name.replace(/\.md$/, "")),
         dateRead: String(meta.date_read || entry.name.slice(0, 10)),
         source: String(meta.source || "Unknown"),
+        track: String(meta.track || (meta.region ? "finance" : "")).toLowerCase(),
         region: String(meta.region || "").toLowerCase(),
         kind: String(meta.kind || "").toLowerCase(),
         lane: String(meta.lane || "").toLowerCase(),
@@ -126,6 +128,7 @@ export async function renderNotesScreen(container, { onUnauthorized, showToast }
 
     const chips = _el("div", "chip-row");
     chips.append(_el("span", "chip", note.source));
+    if (note.track) chips.append(_el("span", `chip chip-track-${note.track}`, note.track === "ai-ml" ? "AI & ML" : note.track === "finance" ? "Finance" : note.track));
     if (note.region) chips.append(_el("span", "chip", note.region));
     if (note.kind) chips.append(_el("span", "chip", note.kind));
     if (note.lane) chips.append(_el("span", "chip", `lane:${note.lane}`));
@@ -182,6 +185,21 @@ export async function renderNotesScreen(container, { onUnauthorized, showToast }
     });
     searchField.append(sLabel, sInput);
 
+    const allTracks = Array.from(new Set(loadedNotes.map((n) => n.track).filter(Boolean))).sort();
+    const trackOptions = allTracks.length > 0 ? ["all", ...allTracks] : ["all", "ai-ml", "finance"];
+    const trackRow = _el("div", "chip-row filter-row");
+    trackRow.append(_el("span", "rating-label", "Track:"));
+    for (const tr of trackOptions) {
+      const label = tr === "ai-ml" ? "AI & ML" : tr === "finance" ? "Finance" : tr;
+      const b = _el("button", `rating-btn ${trackFilter === tr ? "is-selected" : ""}`, label);
+      b.type = "button";
+      b.addEventListener("click", () => {
+        trackFilter = tr;
+        _draw();
+      });
+      trackRow.append(b);
+    }
+
     const regRow = _el("div", "chip-row filter-row");
     regRow.append(_el("span", "rating-label", "Region:"));
     for (const r of ["all", "india", "global"]) {
@@ -207,7 +225,7 @@ export async function renderNotesScreen(container, { onUnauthorized, showToast }
       topRow.append(b);
     }
 
-    filterCard.append(searchField, regRow, topRow);
+    filterCard.append(searchField, trackRow, regRow, topRow);
     container.append(filterCard);
 
     const listHost = _el("div");
@@ -217,6 +235,7 @@ export async function renderNotesScreen(container, { onUnauthorized, showToast }
     function _drawListOnly() {
       listHost.replaceChildren();
       const filtered = filterNotes(loadedNotes, {
+        track: trackFilter,
         region: regionFilter,
         topic: topicFilter,
         query: searchText,
@@ -232,7 +251,11 @@ export async function renderNotesScreen(container, { onUnauthorized, showToast }
           const card = _el("article", "card note-card");
           const top = _el("div", "pick-top-row");
           top.append(_el("span", "chip", note.dateRead ? formatIstDisplay(note.dateRead) : ""));
-          top.append(_el("span", "chip", note.region || "note"));
+          const noteBadges = _el("div", "chip-row");
+          if (note.track) noteBadges.append(_el("span", `chip chip-track-${note.track}`, note.track === "ai-ml" ? "AI & ML" : note.track === "finance" ? "Finance" : note.track));
+          if (note.region) noteBadges.append(_el("span", "chip", note.region));
+          if (!note.track && !note.region) noteBadges.append(_el("span", "chip", "note"));
+          top.append(noteBadges);
           card.append(top);
           card.append(_el("h2", "pick-title", note.title));
           card.append(_el("p", "pick-meta-line", note.source));
