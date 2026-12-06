@@ -1,0 +1,39 @@
+# Scrip Web
+
+Thin, zero-backend, static web interface for the **Scrip** one-week test, hosted on GitHub Pages at `https://AaditJain11.github.io/scrip-web/`.
+
+## Architecture & Security
+- Plain HTML, CSS, and ES modules — no framework, bundler, CDN, analytics, or third-party requests.
+- Strict `<meta http-equiv="Content-Security-Policy">` in `index.html`: zero inline scripts, zero `<style>` tags, zero `style=""` attributes, zero `innerHTML`, and `https:`-only external links.
+- Only vendored dependency: `vendor/js-yaml.min.js` (`4.1.0`, see `vendor/README.md`).
+- Self-hosted font setup: see `fonts/README.md` (renders cleanly with system fallback stack when `.ttf` files are absent).
+- Reads `AaditJain11/Scrip` via the GitHub REST API (`X-GitHub-Api-Version: 2026-03-10`) with ETag caching in `sessionStorage`, and writes exclusively via `POST /repos/{repo}/issues/{n}/comments`.
+
+## Token Setup (W3)
+Create a **14-day fine-grained Personal Access Token** scoped only to `AaditJain11/Scrip` with:
+- **Issues:** Read and write
+- **Contents:** Read-only
+- **Metadata:** Read-only
+
+Paste it only on the live **SETUP** screen (`#setup`). Never commit or share it.
+
+## Running Unit Tests
+
+```bash
+node --test
+```
+
+## Manual UI Checklist (Criteria 1–14)
+- [ ] **1. Clean load:** Open `https://AaditJain11.github.io/scrip-web/` with DevTools open; confirm zero console errors and network requests only to `AaditJain11.github.io` and `api.github.com`.
+- [ ] **2. CSP & no inline code:** Inspect `index.html`; confirm exact Section 4 CSP and zero inline scripts/styles.
+- [ ] **3. SETUP & TEST CONNECTION:** Verify 4/4 PASS for owner token, FAIL on wrong-owner token, and FAIL on token missing `Issues` permission; `SAVE & CONTINUE` enables only after all 4 pass.
+- [ ] **4. TODAY read-only:** Confirm live picks appear with W13 kind tints, status chips (`OPEN`/`NOTED`/`SKIPPED`/`EXPIRED`), 7-day strip with arrows, teal `NO PICKS` empty state, and yellow `THIS WEEK` stat card.
+- [ ] **5. COPY PROMPT:** Open a pick's prompt drawer, switch between the 3 stances, and copy to clipboard.
+- [ ] **6. WRITE NOTE & polling:** Submit an Understood/Gaps note, watch the progress bar, and confirm the bot's `Saved note:` confirmation appears and marks the pick `NOTED`.
+- [ ] **7. SKIP & NO GAPS:** Confirm in-page confirmation dialogs appear (no `window.confirm`) and post exact `skip` / `no gaps`.
+- [ ] **8 & 9. XSS & URL safety:** Verified in `tests/state.test.js` (`<img src=x onerror=alert(1)>` as plain text, `javascript:alert(1)` produces no link).
+- [ ] **10. NOTES, THREADS, SOURCES:** Verify Notes filters + detail view, Threads groups + `/boost`/`/drop`/`/resolve` commands, and Sources read-only health table (failing rows tinted pink).
+- [ ] **11. Week Report:** Click **Week Report** below `THIS WEEK`, verify 7-day metrics, ratings breakdowns, threads, missing run-log days, and per-day `trigger` values; test **Copy Week Report** and **Copy Ratings JSON**.
+- [ ] **12. SIGN OUT:** Click **Sign Out** and verify every `scrip.*` key is removed from both `localStorage` and `sessionStorage`.
+- [ ] **13. Mobile 375px:** Test in DevTools mobile view (`375px` width); confirm zero horizontal page scroll (only nav row, day strip, and sources table scroll horizontally).
+- [ ] **14. CI:** Confirm **Actions → Scrip Web CI** (`node --test`) is green on `main`.

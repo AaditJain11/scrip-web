@@ -1,0 +1,75 @@
+{
+  "days": {
+    "2026-12-02": {
+      "picks": 3,
+      "notes": 1,
+      "expired": 1,
+      "skipped": 1,
+      "by_region": {
+        "india": 2,
+        "global": 1
+      },
+      "by_topic": {
+        "equity-markets": 2,
+        "fixed-income-credit": 1
+      },
+      "by_lane": {
+        "fresh": 2,
+        "research": 1
+      },
+      "by_kind": {
+        "analysis": 1,
+        "explainer": 1,
+        "research": 1
+      }
+    },
+    "2026-12-04": {
+      "picks": 3,
+      "notes": 0,
+      "expired": 2,
+      "skipped": 0,
+      "by_region": {
+        "india": 2,
+        "global": 1
+      },
+      "by_topic": {
+        "macro-economy": 1,
+        "banking-financial-system": 1,
+        "equity-markets": 1
+      },
+      "by_lane": {
+        "fresh": 2,
+        "research": 1
+      },
+      "by_kind": {
+        "news": 1,
+        "research": 1,
+        "explainer": 1
+      }
+    },
+    "2026-12-05": {
+      "picks": 3,
+      "notes": 0,
+      "expired": 0,
+      "skipped": 0,
+      "by_region": {
+        "india": 2,
+        "global": 1
+      },
+      "by_topic": {
+        "fixed-income-credit": 1,
+        "corporate-finance-valuation": 1,
+        "equity-markets": 1
+      },
+      "by_lane": {
+        "thread": 1,
+        "fresh": 2
+      },
+      "by_kind": {
+        "research": 1,
+        "explainer": 1,
+        "news": 1
+      }
+    }
+  }
+}

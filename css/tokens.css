@@ -1,0 +1,102 @@
+/* Scrip Web design tokens — sampled directly from Bunkk reference screenshot */
+
+@font-face {
+  font-family: "Archivo Black";
+  src: url("../fonts/ArchivoBlack-Regular.ttf") format("truetype");
+  font-weight: 400 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Archivo";
+  src: url("../fonts/Archivo-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Archivo";
+  src: url("../fonts/Archivo-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Space Mono";
+  src: url("../fonts/SpaceMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Space Mono";
+  src: url("../fonts/SpaceMono-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* Sampled core palette */
+  --color-bg: #faf3eb;
+  --color-surface: #fffdf8;
+  --color-ink: #111111;
+  --color-ink-muted: #4a453f;
+  --color-logo-yellow: #f4d738;
+  --color-banner-blue: #87ceeb;
+  --color-teal: #daf5f0;
+  --color-stat-yellow: #fdfd96;
+
+  /* W13 kind tints (same pastel family, all > 11:1 contrast with #111111) */
+  --color-kind-explainer: #daf5f0;
+  --color-kind-analysis: #e8dff5;
+  --color-kind-research: #87ceeb;
+  --color-kind-story: #fde4cf;
+  --color-kind-news: #fadadd;
+
+  /* Status accents */
+  --color-pass-bg: #daf5f0;
+  --color-fail-bg: #fadadd;
+  --color-focus: #111111;
+
+  /* Borders & hard offset shadows (sampled from Bunkk screenshot) */
+  --border-width: 2px;
+  --border-width-card: 3px;
+  --border-ink: var(--border-width) solid var(--color-ink);
+  --border-card: var(--border-width-card) solid var(--color-ink);
+
+  --shadow-sm: 3px 3px 0 var(--color-ink);
+  --shadow-md: 4px 4px 0 var(--color-ink);
+  --shadow-lg: 6px 6px 0 var(--color-ink);
+
+  /* Corner radii */
+  --radius-chip: 8px;
+  --radius-btn: 10px;
+  --radius-card: 18px;
+
+  /* Typography */
+  --font-display: "Archivo Black", "Arial Black", "Impact", system-ui, sans-serif;
+  --font-body: "Archivo", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Space Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --text-eyebrow: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-body: 1rem;
+  --text-card-title: 1.375rem;
+  --text-page-title: clamp(2rem, 5vw, 2.75rem);
+  --text-hero: clamp(2.25rem, 6vw, 3.5rem);
+
+  /* Layout & spacing */
+  --container-max: 920px;
+  --tap-min: 44px;
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+}

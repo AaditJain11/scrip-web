@@ -1,0 +1,90 @@
+[
+  {
+    "id": "t_1",
+    "text": "Sample open question about sovereign bond liquidity",
+    "raw_bullet": "Sample open question about sovereign bond liquidity",
+    "concept": "Sovereign bond liquidity",
+    "type": "open_question",
+    "queries": [
+      "sovereign bond liquidity",
+      "bond liquidity primer",
+      "how bond dealers hedge"
+    ],
+    "status": "open",
+    "created": "2026-12-04",
+    "source_note": "notes/2026-12-04-sample.md",
+    "times_searched": 2,
+    "picks_triggered": [
+      "arxiv:2403.08811"
+    ],
+    "addressed_by": null,
+    "resolution_confidence": null,
+    "stale_since": null,
+    "boosted": true
+  },
+  {
+    "id": "t_2",
+    "text": "Sample stale prerequisite on yield curve duration",
+    "raw_bullet": "Sample stale prerequisite on yield curve duration",
+    "concept": "Yield curve duration",
+    "type": "prerequisite",
+    "queries": [
+      "yield curve duration",
+      "duration primer",
+      "bond duration mechanics"
+    ],
+    "status": "stale",
+    "created": "2026-11-10",
+    "source_note": "notes/2026-11-10-sample.md",
+    "times_searched": 3,
+    "picks_triggered": [],
+    "addressed_by": null,
+    "resolution_confidence": null,
+    "stale_since": "2026-12-01",
+    "boosted": false
+  },
+  {
+    "id": "t_3",
+    "text": "Sample addressed curiosity on index rebalancing",
+    "raw_bullet": "Sample addressed curiosity on index rebalancing",
+    "concept": "Index rebalancing flows",
+    "type": "curiosity",
+    "queries": [
+      "index rebalancing flows",
+      "nifty rebalancing primer",
+      "etf rebalancing"
+    ],
+    "status": "addressed",
+    "created": "2026-11-20",
+    "source_note": "notes/2026-11-20-sample.md",
+    "times_searched": 1,
+    "picks_triggered": [
+      "abc123"
+    ],
+    "addressed_by": "manual:1",
+    "resolution_confidence": "manual",
+    "stale_since": null,
+    "boosted": false
+  },
+  {
+    "id": "t_4",
+    "text": "Sample dropped detail thread",
+    "raw_bullet": "Sample dropped detail thread",
+    "concept": "Dropped sample concept",
+    "type": "detail",
+    "queries": [
+      "q1",
+      "q2",
+      "q3"
+    ],
+    "status": "dropped",
+    "created": "2026-11-18",
+    "source_note": "notes/2026-11-18-sample.md",
+    "times_searched": 0,
+    "picks_triggered": [],
+    "addressed_by": null,
+    "resolution_confidence": null,
+    "stale_since": null,
+    "boosted": false
+  }
+]

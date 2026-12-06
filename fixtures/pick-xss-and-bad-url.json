@@ -1,0 +1,17 @@
+{
+  "number": 99,
+  "state": "open",
+  "html_url": "https://github.com/AaditJain11/Scrip/issues/99",
+  "labels": [
+    {
+      "name": "scrip"
+    },
+    {
+      "name": "pick"
+    },
+    {
+      "name": "skim"
+    }
+  ],
+  "body": "**Source:** Demo \u00b7 **Reading time:** 5 min\n\n<!-- scrip:meta {\"item_id\":\"xss001\",\"title\":\"<img src=x onerror=alert(1)>\",\"url\":\"javascript:alert(1)\",\"source_id\":\"demo\",\"source_name\":\"Demo\",\"kind\":\"news\",\"region\":\"india\",\"tier\":\"trusted\",\"access\":\"free\",\"topics\":[\"equity-markets\"],\"lane\":\"fresh\",\"role\":\"skim\",\"pick_date\":\"2026-12-05\",\"expires_on\":\"2026-12-06\",\"thread_ids\":[],\"why_picked\":\"New from Demo.\",\"excerpt\":\"<b>Safe text only</b>\"} -->"
+}

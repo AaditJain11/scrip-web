@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src https://api.github.com; base-uri 'none'; form-action 'none'"
+  >
+  <title>Scrip Web</title>
+  <link rel="stylesheet" href="./css/tokens.css">
+  <link rel="stylesheet" href="./css/base.css">
+  <link rel="stylesheet" href="./css/components.css">
+  <link rel="stylesheet" href="./css/screens.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="logo-pill" href="#today" aria-label="Scrip home">SCRIP</a>
+      <nav class="nav-row" aria-label="Primary navigation">
+        <a class="nav-pill" data-route="today" href="#today">Today</a>
+        <a class="nav-pill" data-route="notes" href="#notes">Notes</a>
+        <a class="nav-pill" data-route="threads" href="#threads">Threads</a>
+        <a class="nav-pill" data-route="sources" href="#sources">Sources</a>
+        <a class="nav-pill" data-route="setup" href="#setup">Setup</a>
+      </nav>
+      <button type="button" id="signout-btn" class="nav-pill signout-btn">Sign Out</button>
+    </div>
+  </header>
+
+  <main id="app" class="page-main" tabindex="-1"></main>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="./vendor/js-yaml.min.js"></script>
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
