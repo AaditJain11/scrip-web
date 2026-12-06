@@ -560,3 +560,164 @@ export function extractOwnerFromRepo(repo) {
   if (!isValidRepoName(clean)) return "";
   return clean.split("/", 1)[0];
 }
+
+/**
+ * Immediate-first-check polling loop with fake-clock injection and visibility pause (T29, S46).
+ */
+export async function pollWithClock({
+  intervalMs,
+  maxMs,
+  isStillActive = () => true,
+  checkFn,
+  onTick = () => {},
+  sleepFn = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  nowFn = () => Date.now(),
+  isHiddenFn = () => Boolean(globalThis.document?.hidden),
+  onPause = null,
+}) {
+  const startedAt = nowFn();
+  let hiddenSince = null;
+
+  while (isStillActive()) {
+    const elapsedMs = Math.max(0, nowFn() - startedAt);
+    onTick({
+      elapsedMs,
+      showActionsLink: elapsedMs >= 60_000,
+      isSlow: elapsedMs >= 240_000,
+    });
+
+    try {
+      const result = await checkFn();
+      if (result !== null && result !== undefined) {
+        return { paused: false, timedOut: false, value: result, elapsedMs };
+      }
+    } catch {
+      // Retry on transient error
+    }
+
+    if (!isStillActive()) {
+      return { paused: true, timedOut: false, value: null, elapsedMs };
+    }
+    if (nowFn() - startedAt >= maxMs) {
+      return { paused: false, timedOut: true, value: null, elapsedMs: nowFn() - startedAt };
+    }
+
+    if (isHiddenFn()) {
+      if (hiddenSince === null) hiddenSince = nowFn();
+      if (nowFn() - hiddenSince > 120_000 && typeof onPause === "function") {
+        await onPause();
+        hiddenSince = null;
+        if (!isStillActive()) {
+          return { paused: true, timedOut: false, value: null, elapsedMs: nowFn() - startedAt };
+        }
+      }
+    } else {
+      hiddenSince = null;
+    }
+
+    await sleepFn(intervalMs);
+  }
+  return { paused: true, timedOut: false, value: null, elapsedMs: Math.max(0, nowFn() - startedAt) };
+}
+
+/**
+ * Classify a closed setup issue into success, nopicks, or failed (T27, T29).
+ * @param {Record<string, any>} closedIssue
+ * @param {Array<{body?: string}>} comments
+ * @returns {{outcome: "success" | "nopicks" | "failed", message: string}}
+ */
+export function classifySetupOutcome(closedIssue, comments = []) {
+  const labels = (closedIssue?.labels || []).map((l) =>
+    (typeof l === "string" ? l : String(l?.name || "")).toLowerCase(),
+  );
+  const rawLast = Array.isArray(comments) && comments.length > 0
+    ? String(comments[comments.length - 1]?.body || "").trim()
+    : "";
+  const capped = rawLast.slice(0, 2000);
+
+  if (labels.includes("scrip-setup-failed")) {
+    return { outcome: "failed", message: capped || "Setup failed." };
+  }
+  if (
+    labels.includes("scrip-setup-nopicks") ||
+    capped.startsWith("Your settings are saved.") ||
+    /opened\s+\*\*0\*\*\s+pick\(s\)/i.test(capped)
+  ) {
+    return {
+      outcome: "nopicks",
+      message:
+        capped ||
+        "Your settings are saved. The first daily run opened 0 picks. Check your Actions tab for details.",
+    };
+  }
+  return { outcome: "success", message: capped || "Setup complete!" };
+}
+
+/**
+ * Orchestrate setup-issue polling and 60-second pick confirmation (T29).
+ */
+export async function runSetupPollingFlow({
+  client,
+  setupNum,
+  isStillActive = () => true,
+  onStatus = () => {},
+  sleepFn,
+  nowFn,
+  isHiddenFn,
+  onPause,
+}) {
+  const setupPoll = await pollWithClock({
+    intervalMs: 5000,
+    maxMs: 480_000,
+    isStillActive,
+    sleepFn,
+    nowFn,
+    isHiddenFn,
+    onPause,
+    onTick: ({ elapsedMs, showActionsLink, isSlow }) => {
+      onStatus({ phase: "setup", elapsedMs, showActionsLink, isSlow });
+    },
+    checkFn: async () => {
+      const issue = await client.fetchIssue(setupNum);
+      return issue?.state === "closed" ? issue : null;
+    },
+  });
+
+  if (setupPoll.paused) return { outcome: "paused" };
+  if (!setupPoll.value) return { outcome: "timed_out" };
+
+  const comments = await client.fetchIssueComments(setupNum).catch(() => []);
+  const classified = classifySetupOutcome(setupPoll.value, comments);
+  if (classified.outcome === "failed" || classified.outcome === "nopicks") {
+    return classified;
+  }
+
+  // Success: 60-second confirmation poll (immediate first check)
+  const pickPoll = await pollWithClock({
+    intervalMs: 4000,
+    maxMs: 60_000,
+    isStillActive,
+    sleepFn,
+    nowFn,
+    isHiddenFn,
+    onPause,
+    onTick: ({ elapsedMs }) => {
+      onStatus({ phase: "confirm", elapsedMs, showActionsLink: true, isSlow: false });
+    },
+    checkFn: async () => {
+      const picks = await client.fetchOpenIssuesByLabel("pick");
+      return Array.isArray(picks) && picks.length > 0 ? picks : null;
+    },
+  });
+
+  if (pickPoll.paused) return { outcome: "paused" };
+  if (pickPoll.value) {
+    return { outcome: "success", message: classified.message, picks: pickPoll.value };
+  }
+  return {
+    outcome: "nopicks",
+    message:
+      "Your settings are saved, but no pick issues appeared within 60 seconds. " +
+      "Check your Actions tab or open Scrip to see if they arrive shortly.",
+  };
+}

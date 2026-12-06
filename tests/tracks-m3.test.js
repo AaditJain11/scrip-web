@@ -11,8 +11,11 @@ import {
   ALL_TOPICS,
   TRACK_CATALOG,
   buildSetupIssuePayloadV2,
+  classifySetupOutcome,
   computeTrackMix,
   estimateWeeklyPicks,
+  pollWithClock,
+  runSetupPollingFlow,
 } from "../js/wizard-state.js";
 
 const ROOT = path.resolve(
@@ -218,4 +221,124 @@ test("M3 wizard has 6 steps, data-driven TRACK_CATALOG, and UTC fallback (T1, T1
   const wizSrc = fs.readFileSync(path.join(ROOT, "js", "ui", "wizard.js"), "utf-8");
   assert.ok(!wizSrc.includes("Asia/Kolkata"), "wizard.js must use UTC fallback, not Asia/Kolkata (T17)");
   assert.ok(!/\.innerHTML\b/.test(wizSrc), "wizard.js must never use innerHTML");
+});
+
+test("T29: pollWithClock checks immediately (0ms elapsed) and flags Actions at 60s and slow at 4m", async () => {
+  let now = 0;
+  let checks = 0;
+  const ticks = [];
+  const res = await pollWithClock({
+    intervalMs: 60_000,
+    maxMs: 300_000,
+    nowFn: () => now,
+    sleepFn: async (ms) => {
+      now += ms;
+    },
+    isHiddenFn: () => false,
+    onTick: (info) => ticks.push(info),
+    checkFn: async () => {
+      checks += 1;
+      return checks >= 5 ? "done" : null;
+    },
+  });
+  assert.equal(res.value, "done");
+  assert.equal(ticks[0].elapsedMs, 0);
+  assert.equal(ticks[0].showActionsLink, false);
+  assert.equal(ticks[1].elapsedMs, 60_000);
+  assert.equal(ticks[1].showActionsLink, true);
+  assert.equal(ticks[1].isSlow, false);
+  assert.equal(ticks[4].elapsedMs, 240_000);
+  assert.equal(ticks[4].isSlow, true);
+});
+
+test("T29: runSetupPollingFlow handles success, nopicks (contract), and failed with fake clock", async () => {
+  const nopicksContract = JSON.parse(
+    fs.readFileSync(path.join(CONTRACTS_DIR, "onboard_nopicks_outcome.json"), "utf-8"),
+  );
+
+  // 1. nopicks: closes on tick 1 -> returns nopicks immediately with ZERO 6-minute wait
+  let now = 0;
+  let pickCalls = 0;
+  const npRes = await runSetupPollingFlow({
+    setupNum: 10,
+    nowFn: () => now,
+    sleepFn: async (ms) => {
+      now += ms;
+    },
+    isHiddenFn: () => false,
+    client: {
+      fetchIssue: async () => ({ state: "closed", labels: [{ name: nopicksContract.label }] }),
+      fetchIssueComments: async () => [{ body: nopicksContract.comment }],
+      fetchOpenIssuesByLabel: async () => {
+        pickCalls += 1;
+        return [];
+      },
+    },
+  });
+  assert.equal(npRes.outcome, "nopicks");
+  assert.equal(npRes.message, nopicksContract.comment);
+  assert.equal(pickCalls, 0);
+  assert.equal(now, 0);
+
+  // 2. failed: returns failed immediately
+  now = 0;
+  const failRes = await runSetupPollingFlow({
+    setupNum: 11,
+    nowFn: () => now,
+    sleepFn: async (ms) => {
+      now += ms;
+    },
+    isHiddenFn: () => false,
+    client: {
+      fetchIssue: async () => ({ state: "closed", labels: [{ name: "scrip-setup-failed" }] }),
+      fetchIssueComments: async () => [{ body: "Could not save your settings." }],
+      fetchOpenIssuesByLabel: async () => [],
+    },
+  });
+  assert.equal(failRes.outcome, "failed");
+  assert.equal(failRes.message, "Could not save your settings.");
+  assert.equal(now, 0);
+
+  // 3. success: confirms picks immediately on first confirmation check
+  now = 0;
+  const okRes = await runSetupPollingFlow({
+    setupNum: 12,
+    nowFn: () => now,
+    sleepFn: async (ms) => {
+      now += ms;
+    },
+    isHiddenFn: () => false,
+    client: {
+      fetchIssue: async () => ({ state: "closed", labels: [{ name: "scrip-setup" }] }),
+      fetchIssueComments: async () => [{ body: "Setup complete! First daily run opened **3** pick(s)." }],
+      fetchOpenIssuesByLabel: async () => [{ number: 13 }],
+    },
+  });
+  assert.equal(okRes.outcome, "success");
+  assert.equal(okRes.picks.length, 1);
+  assert.equal(now, 0);
+
+  // 4. success label but 0 picks after 60s confirmation poll -> degrades to nopicks at 60s (not 360s)
+  now = 0;
+  const degraded = await runSetupPollingFlow({
+    setupNum: 14,
+    nowFn: () => now,
+    sleepFn: async (ms) => {
+      now += ms;
+    },
+    isHiddenFn: () => false,
+    client: {
+      fetchIssue: async () => ({ state: "closed", labels: [{ name: "scrip-setup" }] }),
+      fetchIssueComments: async () => [{ body: "Setup complete!" }],
+      fetchOpenIssuesByLabel: async () => [],
+    },
+  });
+  assert.equal(degraded.outcome, "nopicks");
+  assert.equal(now, 60_000);
+});
+
+test("T30: wizard copy uses 'about 3 to 5 minutes' and never 'about 2 to 3 minutes'", () => {
+  assert.ok(COPY.steps[5].progressRunning.includes("about 3 to 5 minutes"));
+  const copyMd = fs.readFileSync(path.join(ROOT, "COPY.md"), "utf-8");
+  assert.ok(!copyMd.includes("2 to 3 minutes"), "COPY.md should not mention 2 to 3 minutes");
 });

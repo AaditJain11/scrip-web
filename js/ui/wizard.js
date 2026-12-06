@@ -24,6 +24,8 @@ import {
   extractOwnerFromRepo,
   loadWizardState,
   parseCheckComment,
+  pollWithClock,
+  runSetupPollingFlow,
   saveWizardState,
 } from "../wizard-state.js";
 
@@ -125,6 +127,19 @@ function _sleep(ms) {
  * S46 polling loop: shows elapsed time and pauses with a visible Resume button
  * if the tab stays hidden for more than 2 minutes.
  */
+function _makePauseHandler(statusSlot) {
+  return () =>
+    new Promise((resolve) => {
+      const box = _el("div", "card card-yellow");
+      box.append(_el("p", "", "Polling paused while this tab was in the background."));
+      const resumeBtn = _el("button", "btn btn-primary", "Resume");
+      resumeBtn.type = "button";
+      resumeBtn.addEventListener("click", () => resolve());
+      box.append(resumeBtn);
+      statusSlot.replaceChildren(box);
+    });
+}
+
 async function _pollWithVisibility({
   intervalMs,
   maxMs,
@@ -133,60 +148,21 @@ async function _pollWithVisibility({
   labelFn,
   checkFn,
 }) {
-  const startedAt = Date.now();
-  let hiddenSince = null;
-
-  while (Date.now() - startedAt < maxMs && isStillActive()) {
-    const elapsed = _formatElapsed(Date.now() - startedAt);
-    const statusP = _el("p", "mono", `${labelFn()} (Elapsed: ${elapsed})`);
-    statusP.setAttribute("aria-live", "polite");
-    statusSlot.replaceChildren(statusP);
-
-    if (globalThis.document?.hidden) {
-      if (hiddenSince === null) hiddenSince = Date.now();
-      if (Date.now() - hiddenSince > 120_000) {
-        await new Promise((resolve) => {
-          const box = _el("div", "card card-yellow");
-          box.append(_el("p", "", "Polling paused while this tab was in the background."));
-          const resumeBtn = _el("button", "btn btn-primary", "Resume");
-          resumeBtn.type = "button";
-          resumeBtn.addEventListener("click", () => {
-            hiddenSince = null;
-            resolve();
-          });
-          box.append(resumeBtn);
-          statusSlot.replaceChildren(box);
-        });
-        if (!isStillActive()) return { paused: true, value: null };
-      }
-    } else {
-      hiddenSince = null;
-    }
-
-    await _sleep(intervalMs);
-    if (!isStillActive()) return { paused: true, value: null };
-
-    try {
-      const result = await checkFn();
-      if (result !== null && result !== undefined) {
-        return { paused: false, value: result };
-      }
-    } catch {
-      // Retry on transient error
-    }
-  }
-  return { paused: false, value: null };
+  return pollWithClock({
+    intervalMs,
+    maxMs,
+    isStillActive,
+    checkFn,
+    onPause: _makePauseHandler(statusSlot),
+    onTick: ({ elapsedMs }) => {
+      const elapsed = _formatElapsed(elapsedMs);
+      const statusP = _el("p", "mono", `${labelFn()} (Elapsed: ${elapsed})`);
+      statusP.setAttribute("aria-live", "polite");
+      statusSlot.replaceChildren(statusP);
+    },
+  });
 }
 
-/**
- * Render the #start guided setup wizard screen.
- * @param {HTMLElement} container
- * @param {{
- *   onComplete: () => void,
- *   onSignInRoute: () => void,
- *   showToast: (msg: string) => void
- * }} callbacks
- */
 export function renderWizardScreen(container, { onComplete, onSignInRoute, showToast }) {
   let state = loadWizardState();
   if (!state.timezone) state.timezone = _detectBrowserTimezone();
@@ -946,7 +922,7 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
 
       const myPoll = ++activePollId;
       startBtn.disabled = true;
-      statusSlot.replaceChildren(_el("p", "mono", `${spec.progressApplying}...`));
+      statusSlot.replaceChildren(_el("p", "mono", `${spec.progressRunning} (Elapsed: 0:00)`));
 
       const client = new GitHubApiClient({ token: getToken(), repo: state.repo });
       let setupNum = null;
@@ -969,74 +945,78 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
         return;
       }
 
-      // S46: Poll setup issue every 5s up to 480s
-      let stageLabel = spec.progressApplying;
-      const setupPoll = await _pollWithVisibility({
-        intervalMs: 5000,
-        maxMs: 480_000,
+      const actionsUrl = buildActionsUrl(state.repo);
+      const flowRes = await runSetupPollingFlow({
+        client,
+        setupNum,
         isStillActive: () => myPoll === activePollId,
-        statusSlot,
-        labelFn: () => stageLabel,
-        checkFn: async () => {
-          const issue = await client.fetchIssue(setupNum);
-          stageLabel = spec.progressFetching;
-          if (issue?.state === "closed") {
-            return issue;
+        onPause: _makePauseHandler(statusSlot),
+        onStatus: ({ phase, elapsedMs, showActionsLink, isSlow }) => {
+          const box = _el("div", "wizard-poll-status");
+          box.setAttribute("aria-live", "polite");
+          const baseMsg = phase === "confirm" ? spec.progressConfirming : spec.progressRunning;
+          box.append(_el("p", "mono", `${baseMsg} (Elapsed: ${_formatElapsed(elapsedMs)})`));
+          if (isSlow) {
+            box.append(_el("p", "wizard-note", spec.progressSlow));
           }
-          return null;
+          if (showActionsLink && actionsUrl) {
+            const row = _el("div", "btn-row");
+            row.append(_extLink("btn", "Open Actions tab", actionsUrl));
+            box.append(row);
+          }
+          statusSlot.replaceChildren(box);
         },
       });
 
-      if (setupPoll.paused || myPoll !== activePollId) return;
-      const closedIssue = setupPoll.value;
-      if (!closedIssue) {
+      if (flowRes.outcome === "paused" || myPoll !== activePollId) return;
+
+      if (flowRes.outcome === "timed_out") {
         startBtn.disabled = false;
         statusSlot.replaceChildren(
           _renderErrorCard(classifyWizardError("timed_out"), {
             onRetry: runOnboarding,
-            extraLink: _extLink("btn", "Open Actions tab", buildActionsUrl(state.repo)),
+            extraLink: actionsUrl ? _extLink("btn", "Open Actions tab", actionsUrl) : null,
           }),
         );
         return;
       }
 
-      const labels = (closedIssue.labels || []).map((l) => (typeof l === "string" ? l : l?.name));
-      if (labels.includes("scrip-setup-failed")) {
+      if (flowRes.outcome === "failed") {
         startBtn.disabled = false;
-        const comments = await client.fetchIssueComments(setupNum).catch(() => []);
-        const rawErr = String(comments[comments.length - 1]?.body || "Setup failed.").slice(0, 2000);
         statusSlot.replaceChildren(
           _renderErrorCard(
             {
-              message: rawErr,
+              message: flowRes.message,
               fix: "Fix the issues listed above — nothing was changed in your repo — then try again.",
             },
-            { onRetry: runOnboarding },
+            {
+              onRetry: runOnboarding,
+              extraLink: actionsUrl ? _extLink("btn", "Open Actions tab", actionsUrl) : null,
+            },
           ),
         );
         return;
       }
 
-      const pickPoll = await _pollWithVisibility({
-        intervalMs: 5000,
-        maxMs: 360_000,
-        isStillActive: () => myPoll === activePollId,
-        statusSlot,
-        labelFn: () => spec.progressFetching,
-        checkFn: async () => {
-          const picks = await client.fetchOpenIssuesByLabel("pick");
-          return picks.length > 0 ? picks : null;
-        },
-      });
-
-      if (pickPoll.paused || myPoll !== activePollId) return;
-      if (!pickPoll.value) {
+      if (flowRes.outcome === "nopicks") {
         startBtn.disabled = false;
-        statusSlot.replaceChildren(
-          _renderErrorCard(classifyWizardError("timed_out"), {
-            extraLink: _extLink("btn", "Open Actions tab", buildActionsUrl(state.repo)),
-          }),
-        );
+        const box = _el("div", "card card-yellow");
+        box.setAttribute("role", "status");
+        box.append(_el("p", "wizard-error-msg", "Settings saved — no picks opened yet"));
+        box.append(_el("p", "", flowRes.message));
+        const row = _el("div", "btn-row");
+        if (actionsUrl) {
+          row.append(_extLink("btn btn-yellow", "Open Actions tab", actionsUrl));
+        }
+        const openAppBtn = _el("button", "btn btn-primary", "Open Scrip");
+        openAppBtn.type = "button";
+        openAppBtn.addEventListener("click", () => {
+          setState({ step: "done" });
+          onComplete();
+        });
+        row.append(openAppBtn);
+        box.append(row);
+        statusSlot.replaceChildren(box);
         return;
       }
 

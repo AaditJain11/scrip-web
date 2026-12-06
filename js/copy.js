@@ -204,8 +204,9 @@ export const COPY = Object.freeze({
         finance: "Example: Indian banking, bond yields, and valuation case studies",
       }),
       startBtn: "Start my Scrip",
-      progressApplying: "Applying your settings",
-      progressFetching: "Fetching today's picks (about 2 to 3 minutes)",
+      progressRunning: "Setting up your Scrip and fetching your first picks (about 3 to 5 minutes)",
+      progressSlow: "Taking longer than usual — you can check live progress in your Actions tab.",
+      progressConfirming: "Confirming your first picks...",
       stuck: Object.freeze([
         "Pick at least 3 topics per active track to enable Start my Scrip.",
         "Extra sources must be HTTPS RSS or Atom feed URLs (up to 5).",
