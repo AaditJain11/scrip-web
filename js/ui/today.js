@@ -23,6 +23,8 @@ import {
   normalizePickIssue,
   saveRating,
 } from "../state.js";
+import { COPY } from "../copy.js";
+import { computeHealthStatus, parseUpdateIssue } from "../health.js";
 import { buildWeekReport } from "../report.js";
 import { listRunLogEntriesNewestFirst, selectLast7DayRunLogs } from "../sources-logic.js";
 import { computeTopicSpread30d, computeWeeklyStats } from "../stats.js";
@@ -521,8 +523,119 @@ export async function renderTodayScreen(container, { onUnauthorized, showToast }
     }
   }
 
+  let healthStatus = null;
+  let updateInfo = null;
+  let updateBusy = false;
+  let tourPending = globalThis.localStorage?.getItem("scrip.tourPending") === "1";
+
+  // Load Health Strip (runs/*.log.json + open scrip-error) and Update Banner (open scrip-update)
+  (async () => {
+    try {
+      const [runEntries, errIssues, updIssues] = await Promise.all([
+        api.fetchDirectory("runs").catch(() => []),
+        api.fetchOpenIssuesByLabel("scrip-error").catch(() => []),
+        api.fetchOpenIssuesByLabel("scrip-update").catch(() => []),
+      ]);
+      const newest = listRunLogEntriesNewestFirst(runEntries)[0] || null;
+      const latestLog = newest ? await api.fetchRawJson(newest.path).catch(() => null) : null;
+      healthStatus = computeHealthStatus({
+        latestRunLog: latestLog,
+        openErrorIssue: errIssues[0] || null,
+        now,
+      });
+      updateInfo = updIssues.length > 0 ? parseUpdateIssue(updIssues[0]) : null;
+      _draw();
+    } catch {
+      // Non-fatal: TODAY still renders picks cleanly.
+    }
+  })();
+
+  function _renderHealthAndUpdate() {
+    if (healthStatus && healthStatus.state !== "waiting") {
+      const strip = _el("div", `health-strip is-${healthStatus.tone}`);
+      strip.setAttribute("role", "status");
+      strip.append(_el("span", "health-text", healthStatus.text));
+      if (healthStatus.issueUrl) {
+        const link = _safeLink("inline-link", "Open error issue", healthStatus.issueUrl);
+        if (link) strip.append(link);
+      }
+      container.append(strip);
+    }
+
+    if (updateInfo) {
+      const banner = _el("section", "card card-blue update-banner");
+      const left = _el("div", "update-banner-body");
+      left.append(_el("strong", "", COPY.update.bannerText(updateInfo.version)));
+      if (updateInfo.whatsNew) {
+        left.append(_el("p", "update-notes-preview", updateInfo.whatsNew.slice(0, 180)));
+      }
+      const btn = _el("button", "btn btn-primary", updateBusy ? "Updating..." : COPY.update.buttonLabel);
+      btn.type = "button";
+      btn.disabled = updateBusy;
+      btn.addEventListener("click", async () => {
+        const confirmed = await showConfirmDialog({
+          title: COPY.update.dialogTitle(updateInfo.version),
+          message: `Action needed: ${updateInfo.actionNeeded}`,
+          confirmLabel: "Post /update",
+        });
+        if (!confirmed) return;
+        updateBusy = true;
+        _draw();
+        try {
+          const posted = await api.postIssueComment(updateInfo.issueNumber, "/update");
+          showToast(COPY.update.polling);
+          const reply = await pollForBotReply({
+            fetchComments: () => api.fetchIssueComments(updateInfo.issueNumber),
+            afterCommentId: posted?.id || 0,
+            matchFn: (body) => body.includes(`Updating to ${updateInfo.version}`),
+            timeoutMs: 90_000,
+          });
+          if (reply) {
+            showToast(COPY.update.success(updateInfo.version));
+            updateInfo = null;
+          } else {
+            showToast("Posted /update. Check Actions for confirmation.");
+          }
+        } catch (err) {
+          showToast(`Update failed: ${err.message || "unknown error"}`);
+        } finally {
+          updateBusy = false;
+          _draw();
+        }
+      });
+      banner.append(left, btn);
+      container.append(banner);
+    }
+
+    if (tourPending) {
+      const tour = _el("section", "card card-teal tour-card");
+      const top = _el("div", "tour-top");
+      top.append(_el("strong", "", COPY.firstUseTour.welcomeBanner));
+      const skip = _el("button", "btn", COPY.firstUseTour.skipBtn);
+      skip.type = "button";
+      skip.addEventListener("click", () => {
+        tourPending = false;
+        globalThis.localStorage?.removeItem("scrip.tourPending");
+        _draw();
+      });
+      top.append(skip);
+      tour.append(top);
+      const grid = _el("div", "tour-grid");
+      for (const c of COPY.firstUseTour.cards) {
+        const box = _el("div", "tour-step");
+        box.append(_el("strong", "", c.title));
+        box.append(_el("p", "", c.body));
+        grid.append(box);
+      }
+      tour.append(grid);
+      tour.append(_el("p", "mono tour-tip", COPY.firstUseTour.homeScreenTip));
+      container.append(tour);
+    }
+  }
+
   function _draw() {
     container.replaceChildren();
+    _renderHealthAndUpdate();
     const dayPicks = picksByDate.get(selectedDate) || [];
     const openCount = dayPicks.filter((p) => p.status === "OPEN").length;
 

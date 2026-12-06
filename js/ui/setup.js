@@ -1,86 +1,180 @@
-/** SETUP screen (Section 6.1, W3, W5, W11, W12). */
+/** SETUP screen: manual sign-in, guided setup shortcut, S48 Change delivery time card, and #expired screen. */
 
-import { testConnection } from "../api.js";
-import { getRepo, saveCredentials } from "../auth.js";
-import { OWNER_LOGIN, isValidRepoName } from "../config.js";
+import { GitHubApiClient, testConnection } from "../api.js";
+import { getRepo, getToken, isSignedIn, saveCredentials } from "../auth.js";
+import { safeHttpsUrl } from "../config.js";
+import { COPY } from "../copy.js";
+import { localTimeToUtcCron, parseDailyWorkflowCron, utcCronToLocalHHMM } from "../cron.js";
+import { buildDailyWorkflowEditUrl, buildPreFilledTokenUrl } from "../links.js";
+import { extractOwnerFromRepo } from "../wizard-state.js";
 
 function _el(tag, className, text) {
   const node = document.createElement(tag);
-  if (className) {
-    node.className = className;
-  }
-  if (text !== undefined) {
-    node.textContent = text;
-  }
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
   return node;
 }
 
-/**
- * Render the SETUP screen into container using textContent only (no innerHTML).
- * @param {HTMLElement} container
- * @param {{onSignedIn: () => void, showToast: (msg: string) => void}} callbacks
- */
-export function renderSetupScreen(container, { onSignedIn, showToast }) {
+function _renderDeliveryTimeCard(repo, token, showToast) {
+  const card = _el("section", "card card-teal delivery-card");
+  card.append(_el("p", "eyebrow", COPY.deliveryTime.eyebrow));
+  card.append(_el("h2", "section-title", COPY.deliveryTime.title));
+
+  let defaultTz = "Asia/Kolkata";
+  try {
+    defaultTz = Intl.DateTimeFormat().resolvedOptions().timeZone || defaultTz;
+  } catch {
+    // Keep default
+  }
+
+  const currentLine = _el("p", "mono", "Current schedule: reading daily.yml...");
+  currentLine.setAttribute("aria-live", "polite");
+  card.append(currentLine);
+
+  const row = _el("div", "delivery-controls");
+  const timeInput = _el("input", "text-input");
+  timeInput.type = "time";
+  timeInput.value = "07:00";
+  timeInput.setAttribute("aria-label", "Preferred local delivery time");
+
+  const tzInput = _el("input", "text-input");
+  tzInput.type = "text";
+  tzInput.value = defaultTz;
+  tzInput.setAttribute("aria-label", "IANA timezone");
+  row.append(timeInput, tzInput);
+  card.append(row);
+
+  const cronBox = _el("div", "delivery-output mono");
+  const explainP = _el("p", "delivery-explain");
+  const dstP = _el("p", "mono delivery-dst", COPY.deliveryTime.note);
+  card.append(cronBox, explainP, dstP);
+
+  let fetchedCron = null;
+
+  function updateCurrentDisplay() {
+    const tz = tzInput.value.trim() || "UTC";
+    if (!fetchedCron) return;
+    if (!fetchedCron.ok) {
+      currentLine.textContent = "Current schedule: custom schedule";
+      return;
+    }
+    try {
+      const localHHMM = utcCronToLocalHHMM(fetchedCron.hour, fetchedCron.minute, tz);
+      currentLine.textContent = `Current schedule: ${localHHMM} in ${tz} (cron: "${fetchedCron.cron}")`;
+    } catch {
+      currentLine.textContent = `Current schedule: cron "${fetchedCron.cron}" (UTC)`;
+    }
+  }
+
+  // S48: read current schedule from .github/workflows/daily.yml via Contents API
+  if (token && repo) {
+    const api = new GitHubApiClient({ token, repo });
+    api
+      .fetchRawText(".github/workflows/daily.yml")
+      .then((yamlText) => {
+        if (!yamlText) {
+          currentLine.textContent = "Current schedule: daily.yml not found";
+          return;
+        }
+        fetchedCron = parseDailyWorkflowCron(yamlText);
+        updateCurrentDisplay();
+      })
+      .catch(() => {
+        currentLine.textContent = "Current schedule: unavailable";
+      });
+  } else {
+    currentLine.textContent = "Current schedule: default 01:30 UTC";
+  }
+
+  function updateCron() {
+    const [hh, mm] = (timeInput.value || "07:00").split(":").map(Number);
+    try {
+      const res = localTimeToUtcCron(hh, mm, tzInput.value.trim() || "UTC");
+      cronBox.textContent = `cron: "${res.cron}"`;
+      explainP.textContent = res.explanation;
+    } catch (err) {
+      cronBox.textContent = "Invalid time or timezone";
+      explainP.textContent = err.message;
+    }
+    updateCurrentDisplay();
+  }
+  timeInput.addEventListener("input", updateCron);
+  tzInput.addEventListener("input", updateCron);
+  updateCron();
+
+  const btnRow = _el("div", "btn-row");
+  const copyBtn = _el("button", "btn", "Copy cron line");
+  copyBtn.type = "button";
+  copyBtn.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(cronBox.textContent || "");
+      showToast("Copied cron line");
+    } catch {
+      showToast(cronBox.textContent || "");
+    }
+  });
+  btnRow.append(copyBtn);
+
+  const editUrl = buildDailyWorkflowEditUrl(repo);
+  if (editUrl) {
+    const a = _el("a", "btn btn-primary", COPY.deliveryTime.editBtn);
+    a.href = editUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    btnRow.append(a);
+  }
+  card.append(btnRow);
+  return card;
+}
+
+export function renderSetupScreen(container, { onSignedIn, onStartWizard, showToast }) {
   container.replaceChildren();
 
-  const header = _el("div");
-  header.append(_el("p", "eyebrow", "ONE-WEEK TEST INTERFACE"));
-  header.append(_el("h1", "page-title", "Setup"));
-  header.append(
-    _el(
-      "p",
-      "muted",
-      "Connect your private Scrip repository with a 14-day fine-grained GitHub token.",
-    ),
-  );
-  container.append(header);
+  const card = _el("section", "card setup-card");
+  card.append(_el("p", "eyebrow", "CONNECT TO YOUR PRIVATE SCRIP REPO"));
+  card.append(_el("h1", "setup-title", "Sign in to Scrip Web"));
+  card.append(_el("p", "mono", "Use a 30-day fine-grained access key with Issues (read/write) and Contents (read-only)."));
 
-  // Security warning banner (Section 4, item 8)
-  const warnCard = _el("section", "card card-blue");
-  warnCard.setAttribute("aria-label", "Token security notice");
-  warnCard.append(_el("p", "eyebrow", "SECURITY NOTICE"));
-  warnCard.append(
-    _el(
-      "p",
-      "",
-      "Anyone who gets this token can read your private notes and post to your issues. Use a 14-day token.",
-    ),
-  );
-  container.append(warnCard);
+  if (onStartWizard && !isSignedIn()) {
+    const wizRow = _el("div", "btn-row setup-wizard-cta");
+    const wizBtn = _el("button", "btn btn-yellow", "New to Scrip? Start guided setup");
+    wizBtn.type = "button";
+    wizBtn.addEventListener("click", () => onStartWizard());
+    wizRow.append(wizBtn);
+    card.append(wizRow);
+  }
 
-  // Credentials card
-  const formCard = _el("section", "card");
-  formCard.setAttribute("aria-label", "GitHub connection settings");
-
-  const repoField = _el("div", "field");
-  const repoLabel = _el("label", "field-label", "Private Scrip Repo");
+  const repoGroup = _el("div", "field-group");
+  const repoLabel = _el("label", "field-label", "Repository (username/name)");
   repoLabel.setAttribute("for", "setup-repo");
-  const repoInput = _el("input", "input input-mono");
+  const repoInput = _el("input", "text-input");
   repoInput.id = "setup-repo";
   repoInput.type = "text";
+  repoInput.placeholder = "yourname/scrip";
+  repoInput.value = getRepo() || "";
   repoInput.autocomplete = "off";
-  repoInput.spellcheck = false;
-  repoInput.value = getRepo();
-  const repoErr = _el("p", "field-error hidden");
-  repoErr.id = "setup-repo-error";
-  repoField.append(repoLabel, repoInput, repoErr);
+  repoGroup.append(repoLabel, repoInput);
 
-  const tokenField = _el("div", "field");
-  const tokenLabel = _el("label", "field-label", "Fine-Grained GitHub Token");
+  const tokenGroup = _el("div", "field-group");
+  const tokenLabel = _el("label", "field-label", "GitHub Fine-Grained Access Key (30-day)");
   tokenLabel.setAttribute("for", "setup-token");
-  const tokenInput = _el("input", "input input-mono");
+  const tokenInput = _el("input", "text-input");
   tokenInput.id = "setup-token";
   tokenInput.type = "password";
-  tokenInput.autocomplete = "off";
   tokenInput.placeholder = "github_pat_...";
-  tokenField.append(tokenLabel, tokenInput);
+  tokenInput.value = getToken() || "";
+  tokenInput.autocomplete = "off";
+  tokenGroup.append(tokenLabel, tokenInput);
 
-  const rememberRow = _el("label", "checkbox-row");
-  const rememberBox = document.createElement("input");
-  rememberBox.id = "setup-remember";
+  const rememberWrap = _el("label", "checkbox-row");
+  const rememberBox = _el("input");
   rememberBox.type = "checkbox";
   rememberBox.checked = true;
-  rememberRow.append(rememberBox, _el("span", "", "Remember on this device"));
+  rememberWrap.append(rememberBox, document.createTextNode(" Remember on this device"));
+
+  const statusSlot = _el("div", "setup-status");
+  statusSlot.setAttribute("aria-live", "polite");
+  let lastCheckPassed = false;
 
   const btnRow = _el("div", "btn-row");
   const testBtn = _el("button", "btn btn-yellow", "Test Connection");
@@ -88,118 +182,75 @@ export function renderSetupScreen(container, { onSignedIn, showToast }) {
   const saveBtn = _el("button", "btn btn-primary", "Save & Continue");
   saveBtn.type = "button";
   saveBtn.disabled = true;
-  btnRow.append(testBtn, saveBtn);
 
-  const checkList = _el("ul", "check-list hidden");
-  checkList.setAttribute("aria-live", "polite");
-
-  formCard.append(repoField, tokenField, rememberRow, btnRow, checkList);
-  container.append(formCard);
-
-  // Token creation guide (W3)
-  const guideCard = _el("section", "card card-yellow");
-  guideCard.setAttribute("aria-label", "How to create your token");
-  guideCard.append(_el("p", "eyebrow", "HOW TO CREATE A 14-DAY TOKEN (W3)"));
-  const steps = _el("ol", "guide-list");
-  const items = [
-    "Open GitHub → Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token.",
-    `Set Expiration to 14 days and Resource owner to ${OWNER_LOGIN}.`,
-    `Under Repository access, choose "Only select repositories" and pick ${OWNER_LOGIN}/Scrip.`,
-    "Under Repository permissions, set: Issues = Read and write, Contents = Read-only, Metadata = Read-only (no other permissions).",
-    "Copy the generated token and paste it above, then click TEST CONNECTION.",
-  ];
-  for (const text of items) {
-    steps.append(_el("li", "", text));
-  }
-  guideCard.append(steps);
-  container.append(guideCard);
-
-  // In-memory state only until SAVE & CONTINUE (W11)
-  let verifiedRepo = null;
-  let verifiedToken = null;
-
-  function _invalidateVerification() {
-    verifiedRepo = null;
-    verifiedToken = null;
-    saveBtn.disabled = true;
-  }
-
-  function _validateRepoField() {
-    const val = repoInput.value.trim();
-    if (!isValidRepoName(val)) {
-      repoErr.textContent = `Repo must match ${OWNER_LOGIN}/<repo-name>.`;
-      repoErr.classList.remove("hidden");
-      return false;
-    }
-    repoErr.textContent = "";
-    repoErr.classList.add("hidden");
-    return true;
-  }
-
-  repoInput.addEventListener("input", () => {
-    _invalidateVerification();
-    _validateRepoField();
-  });
-  tokenInput.addEventListener("input", _invalidateVerification);
-
-  testBtn.addEventListener("click", async () => {
-    _invalidateVerification();
-    if (!_validateRepoField()) {
-      return;
-    }
-    const repoVal = repoInput.value.trim();
-    const tokenVal = tokenInput.value.trim();
-    if (!tokenVal) {
-      showToast("Paste your GitHub token first.");
-      tokenInput.focus();
-      return;
-    }
-
+  async function runTest() {
     testBtn.disabled = true;
-    testBtn.textContent = "Testing...";
-    checkList.replaceChildren();
-    checkList.classList.remove("hidden");
+    saveBtn.disabled = true;
+    statusSlot.replaceChildren(_el("p", "mono", "Testing connection..."));
+    const res = await testConnection({
+      repo: repoInput.value.trim(),
+      token: tokenInput.value.trim(),
+    });
+    testBtn.disabled = false;
+    lastCheckPassed = res.ok;
+    saveBtn.disabled = !res.ok;
 
-    try {
-      const result = await testConnection({ repo: repoVal, token: tokenVal });
-      for (const chk of result.checks) {
-        const li = _el("li", `check-item ${chk.ok ? "is-pass" : "is-fail"}`);
-        const left = _el("div");
-        left.append(_el("strong", "", chk.label));
-        if (chk.detail) {
-          left.append(_el("div", "muted", chk.detail));
-        }
-        const badge = _el("span", "check-status", chk.ok ? "PASS" : "FAIL");
-        li.append(left, badge);
-        checkList.append(li);
-      }
-
-      if (result.ok) {
-        verifiedRepo = repoVal;
-        verifiedToken = tokenVal;
-        saveBtn.disabled = false;
-        showToast("All 4 checks passed. Click Save & Continue.");
-      } else {
-        showToast("One or more connection checks failed.");
-      }
-    } finally {
-      testBtn.disabled = false;
-      testBtn.textContent = "Test Connection";
+    const ul = _el("ul", "check-list");
+    for (const chk of res.checks) {
+      const li = _el("li", chk.ok ? "check-row is-ok" : "check-row is-fail");
+      li.append(_el("span", "check-badge", chk.ok ? "PASS" : "FAIL"));
+      const body = _el("div", "check-body");
+      body.append(_el("strong", "", chk.label));
+      body.append(_el("p", "", chk.detail));
+      li.append(body);
+      ul.append(li);
     }
-  });
+    statusSlot.replaceChildren(ul);
+  }
 
+  testBtn.addEventListener("click", runTest);
   saveBtn.addEventListener("click", () => {
-    if (!verifiedRepo || !verifiedToken) {
-      return;
-    }
+    if (!lastCheckPassed) return;
     saveCredentials({
-      repo: verifiedRepo,
-      token: verifiedToken,
+      repo: repoInput.value.trim(),
+      token: tokenInput.value.trim(),
       remember: rememberBox.checked,
     });
-    tokenInput.value = "";
-    verifiedToken = null;
-    showToast("Saved. Opening Today.");
+    showToast("Saved credentials.");
     onSignedIn();
   });
+
+  btnRow.append(testBtn, saveBtn);
+  card.append(repoGroup, tokenGroup, rememberWrap, btnRow, statusSlot);
+  container.append(card);
+
+  const currentRepo = getRepo();
+  if (currentRepo) {
+    container.append(_renderDeliveryTimeCard(currentRepo, getToken(), showToast));
+  }
+}
+
+export function renderExpiredKeyScreen(container, { onBackToSignIn }) {
+  container.replaceChildren();
+  const card = _el("section", "card card-yellow setup-card");
+  card.append(_el("p", "eyebrow", COPY.expiredKey.eyebrow));
+  card.append(_el("h1", "setup-title", COPY.expiredKey.title));
+  card.append(_el("p", "", COPY.expiredKey.desc));
+
+  const username = extractOwnerFromRepo(getRepo());
+  const tokenUrl = safeHttpsUrl(buildPreFilledTokenUrl(username));
+  const row = _el("div", "btn-row");
+  if (tokenUrl) {
+    const a = _el("a", "btn btn-primary", COPY.expiredKey.createBtn);
+    a.href = tokenUrl;
+    a.target = "_blank";
+    a.rel = "noopener noreferrer";
+    row.append(a);
+  }
+  const backBtn = _el("button", "btn", COPY.expiredKey.signInBtn);
+  backBtn.type = "button";
+  backBtn.addEventListener("click", () => onBackToSignIn());
+  row.append(backBtn);
+  card.append(row);
+  container.append(card);
 }
