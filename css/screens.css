@@ -798,3 +798,46 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* === S53-S62: Multi-device hand-off card & code display (375px safe) === */
+.handoff-card,
+.handoff-paste-card {
+  margin-top: 1rem;
+}
+.handoff-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-top: 0.5rem;
+}
+.handoff-code-display {
+  font-size: 1.75rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-align: center;
+  padding: 0.85rem 0.75rem;
+  border: 3px solid var(--color-ink);
+  border-radius: 10px;
+  background: var(--color-surface);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+.handoff-countdown {
+  font-weight: 700;
+  margin: 0;
+}
+.handoff-paste-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.5rem;
+  align-items: center;
+}
+@media (max-width: 560px) {
+  .handoff-paste-row {
+    grid-template-columns: 1fr;
+  }
+  .handoff-code-display {
+    font-size: 1.4rem;
+    letter-spacing: 0.1em;
+  }
+}

@@ -6,6 +6,8 @@ import { isValidRepoName, safeHttpsUrl } from "../config.js";
 import { COPY } from "../copy.js";
 import {
   AI_STUDIO_KEY_URL,
+  DEFAULT_KEY_LIFETIME,
+  VALID_KEY_LIFETIMES,
   GEMINI_TERMS_URL,
   TEMPLATE_README_URL,
   buildActionsUrl,
@@ -327,11 +329,41 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
     for (const item of spec.instructions) ol.append(_el("li", "", item));
     card.append(ol);
 
+    let chosenDays = VALID_KEY_LIFETIMES.includes(Number(state.keyLifetime))
+      ? Number(state.keyLifetime)
+      : DEFAULT_KEY_LIFETIME;
+    const lifeWrap = _el("div", "field-group");
+    const lifeLabel = _el("label", "field-label", "Key lifetime");
+    lifeLabel.setAttribute("for", "wiz-key-lifetime");
+    const lifeSel = _el("select", "text-input");
+    lifeSel.id = "wiz-key-lifetime";
+    for (const d of VALID_KEY_LIFETIMES) {
+      const o = _el("option", "", `${d} days${d === DEFAULT_KEY_LIFETIME ? " (recommended)" : ""}`);
+      o.value = String(d);
+      o.selected = d === chosenDays;
+      lifeSel.append(o);
+    }
+    const lifeNote = _el("p", "mono wizard-note", COPY.handoff.lifetimeNote(chosenDays));
+    lifeWrap.append(lifeLabel, lifeSel, lifeNote);
+    card.append(lifeWrap);
+
     const createRow = _el("div", "btn-row");
-    createRow.append(
-      _extLink("btn btn-yellow", spec.createKeyBtn, buildPreFilledTokenUrl(state.username)),
+    const createLink = _extLink(
+      "btn btn-yellow",
+      spec.createKeyBtn,
+      buildPreFilledTokenUrl(state.username, chosenDays),
     );
+    createRow.append(createLink);
     card.append(createRow);
+
+    lifeSel.addEventListener("change", () => {
+      chosenDays = Number(lifeSel.value) || DEFAULT_KEY_LIFETIME;
+      state = { ...state, keyLifetime: chosenDays };
+      saveWizardState(state);
+      lifeNote.textContent = COPY.handoff.lifetimeNote(chosenDays);
+      const nextUrl = safeHttpsUrl(buildPreFilledTokenUrl(state.username, chosenDays));
+      if (nextUrl) createLink.setAttribute("href", nextUrl);
+    });
 
     const fieldWrap = _el("div", "field-group");
     const label = _el("label", "field-label", spec.tokenLabel);
@@ -339,8 +371,8 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
     const tokenInput = _el("input", "text-input");
     tokenInput.id = "wiz-token";
     tokenInput.type = "password";
-    tokenInput.placeholder = "github_pat_...";
-    tokenInput.value = getToken() || "";
+    tokenInput.placeholder = "Paste your access key";
+    tokenInput.value = "";
     tokenInput.autocomplete = "off";
     fieldWrap.append(label, tokenInput);
     card.append(fieldWrap);
@@ -370,7 +402,7 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
 
       if (res.ok) {
         saveCredentials({ repo: state.repo, token: tokenVal, remember: true });
-        showToast("Connected and verified private repo!");
+        showToast(COPY.handoff.passwordManagerHint);
         setState({ step: "step4", checkPassed: false });
         return;
       }

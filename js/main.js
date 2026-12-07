@@ -3,7 +3,8 @@
 import { isSignedIn, signOut } from "./auth.js";
 import { navigateTo, resolveRoute } from "./router.js";
 import { renderNotesScreen } from "./ui/notes.js";
-import { renderExpiredKeyScreen, renderSetupScreen } from "./ui/setup.js";
+import { consumeConnectFragment } from "./handoff.js";
+import { renderConnectScreen, renderExpiredKeyScreen, renderSetupScreen } from "./ui/setup.js";
 import { renderSourcesScreen } from "./ui/sources.js";
 import { renderThreadsScreen } from "./ui/threads.js";
 import { renderTodayScreen } from "./ui/today.js";
@@ -15,6 +16,8 @@ const signOutBtn = document.getElementById("signout-btn");
 const navLinks = Array.from(document.querySelectorAll(".nav-pill[data-route]"));
 
 let toastTimer = null;
+// S56: read and strip #connect= fragment immediately before rendering anything; memory only.
+let pendingConnectBlob = consumeConnectFragment(globalThis.window);
 
 function showToast(message) {
   if (!toastEl) return;
@@ -42,7 +45,29 @@ function updateNav(activeRoute, signedIn) {
 }
 
 function renderCurrentRoute() {
+  const freshBlob = consumeConnectFragment(globalThis.window);
+  if (freshBlob) {
+    pendingConnectBlob = freshBlob;
+  }
   const signedIn = isSignedIn();
+  if (pendingConnectBlob) {
+    updateNav("setup", signedIn);
+    renderConnectScreen(appEl, {
+      blob: pendingConnectBlob,
+      onConnected: () => {
+        pendingConnectBlob = null;
+        navigateTo("today");
+        renderCurrentRoute();
+      },
+      onCancel: () => {
+        pendingConnectBlob = null;
+        navigateTo(signedIn ? "today" : "setup");
+        renderCurrentRoute();
+      },
+      showToast,
+    });
+    return;
+  }
   const route = resolveRoute(globalThis.location.hash, signedIn);
   if (globalThis.location.hash !== `#${route}`) {
     navigateTo(route);
@@ -86,6 +111,10 @@ function renderCurrentRoute() {
       },
       onStartWizard: () => {
         navigateTo("start");
+        renderCurrentRoute();
+      },
+      onOpenConnectBlob: (blob) => {
+        pendingConnectBlob = blob;
         renderCurrentRoute();
       },
       showToast,

@@ -2,39 +2,33 @@
 
 Thin, zero-backend, static web interface and **6-step guided setup wizard** for **Scrip** (AI & Machine Learning, Finance & Markets, or Both), hosted on GitHub Pages at `https://AaditJain11.github.io/scrip-web/`.
 
-## Architecture & Security
-- Plain HTML, CSS, and ES modules — no framework, bundler, CDN, analytics, or third-party requests.
-- Strict `<meta http-equiv="Content-Security-Policy">` in `index.html`: zero inline scripts, zero `<style>` tags, zero `style=""` attributes, zero `innerHTML`, and `https:`-only external links.
-- Only vendored dependency: `vendor/js-yaml.min.js` (`4.1.0`, see `vendor/README.md`).
-- Self-hosted font setup: see `fonts/README.md` (renders cleanly with system fallback stack when `.ttf` files are absent).
-- Talks directly to the GitHub REST API (`api.github.com`, `X-GitHub-Api-Version: 2026-03-10`) using the user's own 30-day fine-grained Personal Access Token scoped only to their private `yourname/scrip` repository.
+## Documentation & Security
+- [Security Model & Hand-Off Cryptography](docs/SECURITY.md) — token handling, strict CSP, zero `innerHTML`, and WebCrypto `PBKDF2-SHA256` / `AES-256-GCM` hand-off
+- [Usability Test Kit](docs/USABILITY.md) — silent-observation protocol, consent line, S18 targets, stuck-point log, and facilitator reset checklist
+- [User-Visible Copy](COPY.md) — centralized strings mirrored in `js/copy.js`
 
-## Multi-Track Features
-- **6-step guided setup (`#start`):**
-  - Steps 1–4: Create private repo, add `GEMINI_API_KEY`, connect 30-day access key, run 10-point self-check.
-  - Step 5 (*What are you curious about?*): Choose **AI and Machine Learning**, **Finance and Markets**, or **Both**, with `50/50`, `70/30`, `30/70` presets and a 10% slider showing estimated picks per week.
-  - Step 6 (*Make it yours*): Per-track preset cards (AI/ML `default` with 8 live-verified feeds + arXiv — noting most blogs post rarely so AI/ML leans on arXiv — and `research-only`; Finance `india`, `global`, `blank`), topic chips (min 3 per track), finance-only region mix, per-track interests, reading level, timezone (`UTC` fallback), and track-aware extra sources. Emits setup payload `v: 2`.
-- **Honest setup polling & 3 outcomes:** Checks immediately on poll start, shows one honest status message (*about 3 to 5 minutes*), adds an **Open Actions tab** link at 60 seconds and a *"Taking longer than usual"* notice at 4 minutes, and handles `success` (60s pick confirmation poll), `nopicks` (`scrip-setup-nopicks`: shows saved-settings message + Actions link immediately), and `failed` (`scrip-setup-failed`: shows validation/save errors immediately).
-- **Dashboard Track UI:** Track badges (`AI & ML` / `Finance`) on Today picks (with nullable region for AI/ML), 7-day **Track mix** stat bar beside conditional Finance region mix, and a **Track** filter on Notes. Rebalance tracks anytime with `/split`.
+## Screens & Features
+- **6-step guided setup (`#start`):** Create private repo, add `GEMINI_API_KEY`, connect fine-grained access key (**30, 90 [default], or 180 days**), run 10-point self-check, choose tracks & split (10% slider), customize presets/topics/interests, and poll setup with 3 honest outcomes (`success`, `nopicks`, `failed`). Re-verifies `private === true` (`cache: no-store`) before check and setup issues (T35).
+- **Multi-device sign-in (`#setup` & `#connect`):** Signed-in **Use Scrip on another device** card encrypts the token in-browser (`scrip1.<salt>.<iv>.<ct>`) with a 10-char Crockford code (`XXXXX-XXXXX`, 30-min expiry, no copy button on code) and strips `#connect=` from the address bar via `history.replaceState` before rendering.
+- **Today, Notes, Threads, Sources (`#today`, `#notes`, `#threads`, `#sources`):** Track badges (`AI & ML` / `Finance`), nullable AI/ML region, 7-day Track mix bar, Notes track filter, Health strip, Update banner, and Delivery Time card (shifting `:00`/`:30` UTC 3 minutes earlier).
 
-## Token Setup
-Create a **30-day fine-grained Personal Access Token** scoped only to your private `yourname/scrip` repository with:
-- **Issues:** Read and write
-- **Contents:** Read-only
-- **Metadata:** Read-only
+## Development, Links & Contract Sync
+- Plain HTML, CSS, and ES modules; only vendored dependency is `vendor/js-yaml.min.js` (`4.1.0`).
+- All external URLs live in `js/links.js` and are covered by exact-string unit tests (`tests/links.test.js`).
+- Wire contracts (`20` files) are synced from `scrip-core/contracts/` into `fixtures/contracts/`.
+- Run all unit tests (including link & privacy checks) offline:
+  ```bash
+  node --test tests/*.test.js
+  ```
+- Deploys automatically to GitHub Pages from `main`.
 
-Paste it only on the live **Start** (`#start`) or **Sign In** (`#setup`) screen. Never commit or share it.
-
-## Running Unit Tests
-
-```bash
-node --test tests/*.test.js
-```
-
-All 60 tests run offline against the 20 wire contracts synced in `fixtures/contracts/` (including fake-clock polling tests for `success`, `nopicks`, and `failed`).
-
-## Usability Testing
-See [`docs/USABILITY.md`](docs/USABILITY.md) for the silent-observation protocol, consent line, S18 targets, stuck-point log template, and facilitator checklist.
+## Manual UX Checklist — Multi-Device Hand-Off (S53–S62)
+- [ ] **Laptop to phone:** Sign in on laptop → Setup → **Use Scrip on another device** → **Create link** → copy link, send code separately → open link on phone, confirm `#connect=` disappears from address bar before render, enter code, confirm **Today** loads.
+- [ ] **Wrong code:** Enter an incorrect code → confirm `"That code doesn't match. Check it and try again."` and 5th wrong attempt locks the blob.
+- [ ] **Expired link:** Attempt to decrypt a link older than 30 minutes → confirm `"This link expired. Make a new one on your other device."`
+- [ ] **Tampered link:** Modify one character of the `#connect=` blob → confirm decryption fails without leaking any secret.
+- [ ] **Sign out on one device:** Click **Sign Out** on the phone → confirm phone is signed out while laptop remains signed in.
+- [ ] **Key lifetime (180 days):** Choose `180 days` in Step 3 and `#expired` → confirm link contains `expires_in=180`.
 
 ## Privacy Notice
 

@@ -49,3 +49,12 @@ All user-visible strings for the guided setup wizard, error recovery, health str
 
 ## Delivery Time Note (T38)
 - Times landing on `:00` or `:30` UTC automatically shift 3 minutes earlier (`:57` or `:27`) because GitHub is busy at `:00` and `:30` and picks can arrive hours late.
+
+## Multi-Device Sign-In & Key Lifetime (S57–S62)
+- **Card title:** `Use Scrip on another device`
+- **Warning (S58):** Send the link and the code in different ways, for example the link in a message and the code read aloud. Anyone with both can use your key. Delete the message afterwards.
+- **Honest scope (S59):** All devices share one key. "Sign out" removes the key from this device only. To cut off every device, delete the key in GitHub.
+- **Key lifetime (S60):** 30, 90 (default), or 180 days — `You'll sign in again after N days. To avoid making a new key, use 'Use Scrip on another device'.`
+- **Password manager hint (S62):** GitHub shows a key only once. To use Scrip on another device, use 'Use Scrip on another device' in Settings, or save the key in your password manager.
+- **Wrong code (S57):** That code doesn't match. Check it and try again.
+- **Expired link (S57):** This link expired. Make a new one on your other device.

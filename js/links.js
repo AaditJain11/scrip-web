@@ -1,4 +1,4 @@
-/** Exact external URL builders for Scrip Web guided setup and returning-user actions (S13, 8.2, 9). */
+/** Exact external URL builders for Scrip Web guided setup and returning-user actions (S13, S50, S59, S60). */
 
 import { isValidRepoName, safeHttpsUrl } from "./config.js";
 
@@ -6,6 +6,9 @@ export const TEMPLATE_REPO = "AaditJain11/scrip-template";
 export const TEMPLATE_README_URL = `https://github.com/${TEMPLATE_REPO}#readme`;
 export const AI_STUDIO_KEY_URL = "https://aistudio.google.com/app/apikey";
 export const GEMINI_TERMS_URL = "https://ai.google.dev/gemini-api/terms";
+export const TOKEN_SETTINGS_URL = "https://github.com/settings/personal-access-tokens";
+export const VALID_KEY_LIFETIMES = Object.freeze([30, 90, 180]);
+export const DEFAULT_KEY_LIFETIME = 90;
 
 /**
  * URL to create a new repository from scrip-template (Section 8.2 Step 1).
@@ -16,19 +19,23 @@ export function buildTemplateGenerateUrl() {
 }
 
 /**
- * Pre-filled fine-grained PAT URL (S13): 30 days, Issues read/write, Contents read-only.
+ * Pre-filled fine-grained PAT URL (S60): 30, 90 (default), or 180 days; Issues write, Contents read.
  * @param {string} [username]
+ * @param {number} [expiresIn]
  * @returns {string}
  */
-export function buildPreFilledTokenUrl(username = "") {
+export function buildPreFilledTokenUrl(username = "", expiresIn = DEFAULT_KEY_LIFETIME) {
+  const days = VALID_KEY_LIFETIMES.includes(Number(expiresIn))
+    ? Number(expiresIn)
+    : DEFAULT_KEY_LIFETIME;
   const params = new URLSearchParams();
   params.set("name", "Scrip Web");
-  params.set("description", "Read private Scrip notes and post issue comments (30 days)");
+  params.set("description", `Read private Scrip notes and post issue comments (${days} days)`);
   const cleanUser = String(username || "").trim();
   if (cleanUser) {
     params.set("target_name", cleanUser);
   }
-  params.set("expires_in", "30");
+  params.set("expires_in", String(days));
   params.set("issues", "write");
   params.set("contents", "read");
   return `https://github.com/settings/personal-access-tokens/new?${params.toString()}`;

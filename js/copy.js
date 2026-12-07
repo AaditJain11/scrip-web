@@ -80,7 +80,7 @@ export const COPY = Object.freeze({
       timeLeft: "About 4 min left",
       title: "Connect this website",
       intro:
-        "An access key lets this website read your private repo and post comments. It expires in 30 days.",
+        "An access key lets this website read your private repo and post comments. Choose how long it lasts below (default 90 days).",
       instructions: Object.freeze([
         "Click Create access key below (permissions are pre-filled).",
         "Under Repository access, choose Only select repositories and pick your Scrip repo.",
@@ -303,9 +303,32 @@ export const COPY = Object.freeze({
   expiredKey: Object.freeze({
     eyebrow: "ACCESS KEY EXPIRED",
     title: "Your access key has expired. Make a new one (30 seconds)",
-    desc: "Access keys expire every 30 days to keep your private repo safe.",
+    desc: "Choose how long your new access key lasts (30, 90, or 180 days) to keep your private repo safe.",
     createBtn: "Create a new access key",
     signInBtn: "Back to Sign In",
+  }),
+
+
+  handoff: Object.freeze({
+    cardTitle: "Use Scrip on another device",
+    createBtn: "Create link",
+    doneBtn: "Done",
+    warning:
+      "Send the link and the code in different ways, for example the link in a message and the code read aloud. Anyone with both can use your key. Delete the message afterwards.",
+    honestScope:
+      'All devices share one key. "Sign out" removes the key from this device only. To cut off every device, delete the key in GitHub.',
+    tokenSettingsLabel: "Manage your GitHub tokens",
+    pasteLabel: "Have a link from another device?",
+    pastePlaceholder: "Paste the #connect=... link here",
+    wrongCode: "That code doesn't match. Check it and try again.",
+    expired: "This link expired. Make a new one on your other device.",
+    locked: "Too many wrong codes for this link. Make a new link on your other device.",
+    cryptoUnavailable:
+      "Multi-device hand-off is unavailable in this browser because WebCrypto (crypto.subtle) is not enabled.",
+    lifetimeNote: (days) =>
+      `You'll sign in again after ${days} days. To avoid making a new key, use 'Use Scrip on another device'.`,
+    passwordManagerHint:
+      "GitHub shows a key only once. To use Scrip on another device, use 'Use Scrip on another device' in Settings, or save the key in your password manager.",
   }),
 
   firstUseTour: Object.freeze({
