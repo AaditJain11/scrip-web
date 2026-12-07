@@ -46,3 +46,6 @@ All user-visible strings for the guided setup wizard, error recovery, health str
 - **Health strip:** `"Scrip is running. Last run HH:MM today"` (teal), `"Last run failed. See why"` (pink), `"No run yet today"` (yellow, after 09:30 local).
 - **Update banner:** `"Scrip <version> is available. What's new"` + `UPDATE` button.
 - **Expired key screen (`#expired`):** `"Your access key has expired. Make a new one (30 seconds)"`.
+
+## Delivery Time Note (T38)
+- Times landing on `:00` or `:30` UTC automatically shift 3 minutes earlier (`:57` or `:27`) because GitHub is busy at `:00` and `:30` and picks can arrive hours late.

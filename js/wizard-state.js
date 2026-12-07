@@ -721,3 +721,25 @@ export async function runSetupPollingFlow({
       "Check your Actions tab or open Scrip to see if they arrive shortly.",
   };
 }
+
+/**
+ * Re-verify via fresh GET /repos (cache: no-store) that the repo is still private (T35).
+ * @param {{fetchRepoFresh: () => Promise<any>}} client
+ * @returns {Promise<{ok: true} | {ok: false, code: string}>}
+ */
+export async function verifyRepoStillPrivate(client) {
+  try {
+    const info = await client.fetchRepoFresh();
+    if (info && info.private === true) {
+      return { ok: true };
+    }
+    if (info && info.private === false) {
+      return { ok: false, code: "repo_public" };
+    }
+    return { ok: false, code: "repo_not_found" };
+  } catch (err) {
+    if (err && err.status === 401) return { ok: false, code: "token_rejected" };
+    if (err && err.status === 404) return { ok: false, code: "repo_not_found" };
+    return { ok: false, code: "offline" };
+  }
+}

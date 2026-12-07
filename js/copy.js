@@ -296,7 +296,7 @@ export const COPY = Object.freeze({
   deliveryTime: Object.freeze({
     eyebrow: "CHANGE DELIVERY TIME",
     title: "Pick when your daily picks arrive",
-    note: "GitHub schedules run in UTC. Regions with daylight saving time shift by an hour.",
+    note: "GitHub schedules run in UTC (times landing on :00 or :30 UTC move 3 minutes earlier to avoid peak delays). Regions with daylight saving time shift by an hour.",
     editBtn: "Edit daily.yml on GitHub",
   }),
 

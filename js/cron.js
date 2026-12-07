@@ -50,18 +50,26 @@ export function localTimeToUtcCron(localHour, localMinute, timeZone, refDate = n
   }
   const offsetMinutes = getTimezoneOffsetMinutes(timeZone, refDate);
   const localTotal = h * 60 + m;
-  const utcTotal = ((localTotal - offsetMinutes) % 1440 + 1440) % 1440;
+  let utcTotal = ((localTotal - offsetMinutes) % 1440 + 1440) % 1440;
+  let adjusted = false;
+  if (utcTotal % 60 === 0 || utcTotal % 60 === 30) {
+    utcTotal = (utcTotal - 3 + 1440) % 1440;
+    adjusted = true;
+  }
   const utcHour = Math.floor(utcTotal / 60);
   const utcMinute = utcTotal % 60;
   const cron = `${utcMinute} ${utcHour} * * *`;
 
   const pad = (n) => String(n).padStart(2, "0");
+  const adjustNote = adjusted
+    ? " Moved 3 minutes earlier because GitHub is busy at :00 and :30 and picks can arrive hours late."
+    : "";
   const explanation =
-    `${pad(h)}:${pad(m)} in ${timeZone} is ${pad(utcHour)}:${pad(utcMinute)} UTC (cron: ${cron}).`;
+    `${pad(h)}:${pad(m)} in ${timeZone} maps to ${pad(utcHour)}:${pad(utcMinute)} UTC (cron: ${cron}).${adjustNote}`;
   const dstNote =
     "GitHub Actions runs on UTC. Regions that observe daylight saving time shift by an hour twice a year.";
 
-  return { cron, utcHour, utcMinute, offsetMinutes, explanation, dstNote };
+  return { cron, utcHour, utcMinute, offsetMinutes, adjusted, explanation, dstNote };
 }
 
 /**

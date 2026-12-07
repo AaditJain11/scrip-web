@@ -27,6 +27,7 @@ import {
   pollWithClock,
   runSetupPollingFlow,
   saveWizardState,
+  verifyRepoStillPrivate,
 } from "../wizard-state.js";
 
 function _el(tag, className, text) {
@@ -437,6 +438,21 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
       statusSlot.replaceChildren(_el("p", "mono", "Opening self-check issue..."));
 
       const client = new GitHubApiClient({ token: getToken(), repo: state.repo });
+      const privCheck = await verifyRepoStillPrivate(client);
+      if (!privCheck.ok) {
+        runBtn.disabled = false;
+        const settingsLink =
+          privCheck.code === "repo_public"
+            ? _extLink("btn btn-yellow", "Open GitHub Settings", buildRepoSettingsUrl(state.repo))
+            : null;
+        statusSlot.replaceChildren(
+          _renderErrorCard(classifyWizardError(privCheck.code), {
+            onRetry: triggerSelfCheck,
+            extraLink: settingsLink,
+          }),
+        );
+        return;
+      }
       let issueNum = null;
       try {
         // S43: exact check issue title & label
@@ -925,6 +941,21 @@ export function renderWizardScreen(container, { onComplete, onSignInRoute, showT
       statusSlot.replaceChildren(_el("p", "mono", `${spec.progressRunning} (Elapsed: 0:00)`));
 
       const client = new GitHubApiClient({ token: getToken(), repo: state.repo });
+      const privCheck = await verifyRepoStillPrivate(client);
+      if (!privCheck.ok) {
+        startBtn.disabled = false;
+        const settingsLink =
+          privCheck.code === "repo_public"
+            ? _extLink("btn btn-yellow", "Open GitHub Settings", buildRepoSettingsUrl(state.repo))
+            : null;
+        statusSlot.replaceChildren(
+          _renderErrorCard(classifyWizardError(privCheck.code), {
+            onRetry: runOnboarding,
+            extraLink: settingsLink,
+          }),
+        );
+        return;
+      }
       let setupNum = null;
       try {
         const created = await client.createIssue(built.issue);

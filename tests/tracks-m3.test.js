@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { GitHubApiClient, testConnection } from "../js/api.js";
 import { COPY } from "../js/copy.js";
+import { localTimeToUtcCron } from "../js/cron.js";
 import { filterNotes } from "../js/notes-logic.js";
 import { normalizePickIssue } from "../js/state.js";
 import { computeWeeklyStats } from "../js/stats.js";
@@ -16,6 +18,7 @@ import {
   estimateWeeklyPicks,
   pollWithClock,
   runSetupPollingFlow,
+  verifyRepoStillPrivate,
 } from "../js/wizard-state.js";
 
 const ROOT = path.resolve(
@@ -341,4 +344,75 @@ test("T30: wizard copy uses 'about 3 to 5 minutes' and never 'about 2 to 3 minut
   assert.ok(COPY.steps[5].progressRunning.includes("about 3 to 5 minutes"));
   const copyMd = fs.readFileSync(path.join(ROOT, "COPY.md"), "utf-8");
   assert.ok(!copyMd.includes("2 to 3 minutes"), "COPY.md should not mention 2 to 3 minutes");
+});
+
+test("T35: Step 3 blocks public repo even with stale private cache and verifyRepoStillPrivate blocks flipped repo", async () => {
+  const seenCaches = [];
+  const fakeFetch = async (url, init = {}) => {
+    seenCaches.push({ url, cache: init.cache });
+    if (String(url).endsWith("/user")) {
+      return { ok: true, status: 200, headers: new Map(), json: async () => ({ login: "alice" }) };
+    }
+    if (String(url).includes("/repos/alice/scrip")) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map(),
+        json: async () => ({ full_name: "alice/scrip", private: false, owner: { type: "User" } }),
+      };
+    }
+    return { ok: true, status: 200, headers: new Map(), json: async () => [] };
+  };
+
+  // Even if sessionStorage had a stale cached response saying private: true, testConnection uses cache: no-store
+  const res = await testConnection({ repo: "alice/scrip", token: "tok_test", fetchFn: fakeFetch });
+  assert.equal(res.ok, false);
+  const privChk = res.checks.find((c) => c.id === "private");
+  assert.equal(privChk.ok, false);
+  assert.equal(privChk.code, "repo_public");
+  const repoCall = seenCaches.find((c) => String(c.url).includes("/repos/alice/scrip"));
+  assert.equal(repoCall.cache, "no-store");
+
+  // Mid-wizard flip private -> public blocked before check/setup issue creation
+  let flipPublic = false;
+  const client = new GitHubApiClient({
+    token: "tok_test",
+    repo: "alice/scrip",
+    fetchFn: async (url, init = {}) => {
+      assert.equal(init.cache, "no-store");
+      return {
+        ok: true,
+        status: 200,
+        headers: new Map(),
+        json: async () => ({ full_name: "alice/scrip", private: !flipPublic }),
+      };
+    },
+  });
+  assert.deepEqual(await verifyRepoStillPrivate(client), { ok: true });
+  flipPublic = true;
+  assert.deepEqual(await verifyRepoStillPrivate(client), { ok: false, code: "repo_public" });
+});
+
+test("T38: localTimeToUtcCron never emits :00 or :30 UTC (shifts 3 min earlier, including half-hour timezones)", () => {
+  const ref = new Date("2026-12-07T00:00:00Z");
+  // Asia/Kolkata (+05:30): 07:00 IST -> 01:30 UTC -> shifts to 01:27 UTC (27 1 * * *)
+  const ist7 = localTimeToUtcCron(7, 0, "Asia/Kolkata", ref);
+  assert.equal(ist7.cron, "27 1 * * *");
+  assert.equal(ist7.adjusted, true);
+  assert.ok(ist7.explanation.includes("3 minutes earlier"));
+
+  // Asia/Kolkata (+05:30): 07:30 IST -> 02:00 UTC -> shifts to 01:57 UTC (57 1 * * *)
+  const ist730 = localTimeToUtcCron(7, 30, "Asia/Kolkata", ref);
+  assert.equal(ist730.cron, "57 1 * * *");
+  assert.equal(ist730.adjusted, true);
+
+  // UTC 00:00 -> wraps across midnight to 23:57 UTC (57 23 * * *)
+  const utc0 = localTimeToUtcCron(0, 0, "UTC", ref);
+  assert.equal(utc0.cron, "57 23 * * *");
+  assert.equal(utc0.adjusted, true);
+
+  // Quiet minute untouched: 07:15 IST -> 01:45 UTC
+  const ist715 = localTimeToUtcCron(7, 15, "Asia/Kolkata", ref);
+  assert.equal(ist715.cron, "45 1 * * *");
+  assert.equal(ist715.adjusted, false);
 });

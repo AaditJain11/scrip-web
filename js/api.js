@@ -335,6 +335,14 @@ export class GitHubApiClient {
    * Fetch a single issue fresh (bypassing ETag cache for polling).
    * @param {number} issueNumber
    */
+  /**
+   * Fetch repo metadata fresh (cache: no-store) to re-verify private status (T35).
+   */
+  async fetchRepoFresh() {
+    const res = await this.request(`/repos/${this.repo}`, { useCache: false });
+    return res.data || null;
+  }
+
   async fetchIssue(issueNumber) {
     const res = await this.request(`/repos/${this.repo}/issues/${issueNumber}`, {
       useCache: false,
